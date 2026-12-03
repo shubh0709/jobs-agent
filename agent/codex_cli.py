@@ -12,16 +12,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 from langsmith import traceable
 
-LATEX_RESPONSE = {
-    "type": "object",
-    "properties": {"latex": {"type": "string"}},
-    "required": ["latex"],
-    "additionalProperties": False,
-}
 TEXT_RESPONSE = {
     "type": "object",
     "properties": {"resume_text": {"type": "string"}},
@@ -109,7 +102,7 @@ class CodexModel:
                        "--output-schema", str(schema_path), "-"]
             started = time.monotonic()
             finished = threading.Event()
-            request_kind = "resume edit" if "latex" in schema.get("properties", {}) else "JD extraction"
+            request_kind = "resume edit" if "resume_text" in schema.get("properties", {}) else "JD extraction"
             prompt = _messages_text(messages)
             self._observe(f"Codex {request_kind} started; input {len(prompt)} characters; up to 300 seconds")
             def heartbeat():
@@ -145,14 +138,8 @@ class CodexModel:
     def with_structured_output(self, model_class):
         return _StructuredCodex(self, model_class)
 
-    def invoke(self, messages):
-        value = self._complete(messages, LATEX_RESPONSE)
-        if not isinstance(value, dict) or not isinstance(value.get("latex"), str):
-            raise RuntimeError("Codex did not return LaTeX source")
-        return SimpleNamespace(content=value["latex"])
-
     def invoke_text(self, messages):
-        """Return ordinary text for formats that do not use a LaTeX intermediate."""
+        """Return tailored resume text."""
         value = self._complete(messages, TEXT_RESPONSE)
         if not isinstance(value, dict) or not isinstance(value.get("resume_text"), str):
             raise RuntimeError("Codex did not return tailored resume text")

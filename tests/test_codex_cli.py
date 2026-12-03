@@ -8,7 +8,7 @@ import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.codex_cli import CodexModel
-from agent.latex_resume import JobRequirements
+from agent.resume_requirements import JobRequirements
 
 
 def test_structured_codex_uses_chatgpt_login_and_ephemeral_read_only_run(monkeypatch):
@@ -46,7 +46,9 @@ def test_codex_rejects_api_key_login_before_sending_resume():
         return subprocess.CompletedProcess(command, 0, "Logged in using an API key\n", "")
 
     with pytest.raises(RuntimeError, match="signed in with ChatGPT"):
-        CodexModel(runner=runner, executable="codex").invoke([HumanMessage(content="private")])
+        CodexModel(runner=runner, executable="codex").invoke_text(
+            [HumanMessage(content="private")]
+        )
     assert len(calls) == 1
 
 

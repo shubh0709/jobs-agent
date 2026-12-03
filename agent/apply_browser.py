@@ -188,6 +188,27 @@ def _visible_click(page, locator, *, timeout=10000) -> None:
     locator.click(timeout=timeout)
 
 
+def _decline_cookie_consent(page) -> bool:
+    """Dismiss a visible cookie dialog using a decline option when offered."""
+    dialogs = page.locator('[role="dialog"], dialog')
+    decline = re.compile(r"(?:i do not accept|reject(?: all)?|decline|only necessary)", re.IGNORECASE)
+    for index in range(min(dialogs.count(), 10)):
+        dialog = dialogs.nth(index)
+        try:
+            if not dialog.is_visible() or not re.search(r"cookie|consent", dialog.inner_text(), re.IGNORECASE):
+                continue
+            buttons = dialog.locator("button, input[type=button]")
+            for button_index in range(min(buttons.count(), 20)):
+                button = buttons.nth(button_index)
+                label = button.evaluate("e => (e.value || e.innerText || e.getAttribute('aria-label') || '').trim()")
+                if button.is_visible() and button.is_enabled() and decline.fullmatch(label):
+                    _visible_click(page, button, timeout=5000)
+                    return True
+        except Exception:  # noqa: BLE001 - consent banners vary and must not block review
+            continue
+    return False
+
+
 def _fill(page, answers: dict[str, str], resume_path: Path, profile: dict[str, str],
           *, include_details: bool = False):
     pending = []
@@ -426,20 +447,13 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                     description = _job_description(role, page)
                     record_diagnostic(role_id, "job_description_read", chars=len(description),
                                       sufficient=len(description) >= MIN_USEFUL_CHARS)
-                    from agent.latex_resume import create_for_role
+                    from agent.resume_builder import build_resume_for_role
                     emit("apply", f"{role['company']}: tailoring resume and creating PDF")
                     checkpoint("tailoring resume", "Tailoring resume and creating PDF")
-                    version = create_for_role(
-                        env, store, role, reference_resume, description=description,
+                    version = build_resume_for_role(
+                        store, role, reference_resume, description=description,
                         evidence_text=career_evidence, regenerate=regenerate_resumes,
                         activity=(lambda message: activity(role_id, message)) if activity else None,
-                        progress=lambda revision, score, missing, company=role["company"]: (
-                            emit("apply", f"{company}: resume revision {revision} — "
-                                 f"{score}% of tracked job requirements found in the draft; "
-                                 f"{len(missing)} not found yet"),
-                            update(role_id, "working", f"Resume revision {revision}: {score}% of tracked requirements found; {len(missing)} not found yet")
-                            if update else None),
-                        plain=True,
                     )
                     version_id = version["id"]
                     resume_path = _save_pdf(role_id, version)
@@ -454,13 +468,15 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                     if not apply.count():
                         apply = page.get_by_role("link", name=name).first
                     if apply.count() and apply.is_visible():
+                        _decline_cookie_consent(page)
                         before = len(context.pages)
                         _visible_click(page, apply, timeout=5000)
                         page.wait_for_timeout(1000)
                         if len(context.pages) > before:
                             page = context.pages[-1]
                             page.wait_for_load_state("domcontentloaded", timeout=15000)
-                    low_coverage = version["match_percent"] < 90
+                    insufficient_measurements = len(version.get("requirements", [])) < 3
+                    low_coverage = version["match_percent"] < 90 or insufficient_measurements
                     form_result = _complete_form(
                         page, answers, resume_path, settings,
                         auto_submit and not low_coverage, include_details=True)
@@ -473,7 +489,10 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                                       pending_count=len(pending), low_coverage=low_coverage,
                                       auto_submit_requested=auto_submit)
                     if low_coverage and status in ("review", "needs review"):
-                        pending.append(f"Review tailored resume: {version['match_percent']}% literal JD phrase overlap was found in the PDF")
+                        if insufficient_measurements:
+                            pending.append("Review tailored resume: too few measurable job requirements were found for a reliable coverage score")
+                        else:
+                            pending.append(f"Review tailored resume: {version['match_percent']}% literal JD phrase overlap was found in the PDF")
                         status = "needs review"
                     if update:
                         update(role_id, "working", "Saving application result")
@@ -506,6 +525,8 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                         "requirements": version.get("requirements", []),
                         "baseline_percent": version.get("baseline_percent"),
                         "achievable_percent": version.get("achievable_percent"),
+                        "tailoring_revisions": version.get("tailoring_revisions", 0),
+                        "tailoring_stop_reason": version.get("tailoring_stop_reason", ""),
                         "unsupported_requirements": version.get("unsupported_requirements", []),
                         "supported_missing": version.get("supported_missing", []),
                         "unresolved_supported": version.get("unresolved_supported", []),
@@ -522,10 +543,8 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                     record_diagnostic(role_id, "application_failed",
                                       error_type=type(error).__name__,
                                       location="resume_or_form")
-                    from agent.latex_resume import ResumeCoverageGap
-                    coverage_gap = isinstance(error, ResumeCoverageGap)
                     reason = str(error)[:300] or type(error).__name__
-                    status = "resume gap" if coverage_gap else "error"
+                    status = "error"
                     from datetime import UTC, datetime
                     completed_at = datetime.now(UTC).isoformat()
                     queue_record = store.get("application_queue_item", role_id) or {}
@@ -536,9 +555,6 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                         "completed_at": completed_at, "submitted_at": "",
                         "filled_fields": filled_fields, "resume_uploaded": uploaded_resume,
                         "browser_mode": browser_mode,
-                        **({"match_percent": error.score,
-                            "missing_requirements": error.missing,
-                            "requirements": error.requirements} if coverage_gap else {}),
                         "resume_version_id": version_id,
                         "resume_path": str(resume_path) if resume_path else "",
                         "resume_format": "pdf"})
@@ -546,7 +562,7 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                     if activity:
                         activity(role_id, f"Stopped: {reason}")
                     if update:
-                        update(role_id, "completed", ("Resume gap: " if coverage_gap else "Error: ") + reason)
+                        update(role_id, "completed", "Error: " + reason)
                     emit("apply", f"{role['company']}: could not prepare form — {reason}")
 
                 return result
