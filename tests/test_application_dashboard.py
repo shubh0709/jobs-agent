@@ -11,8 +11,6 @@ from agent.apply_browser import (
     submit_prepared,
 )
 from agent.careers import managed_companies
-from agent.latex_reference import reference
-from agent.latex_resume import ResumeCoverageGap
 from tests.test_dashboard import call, signed_in
 
 pytest_plugins = ("tests.test_dashboard",)
@@ -69,8 +67,7 @@ def test_concurrent_job_setting_defaults_to_three_and_validates_range(store):
 
 
 def test_resume_gap_blocks_only_that_role_and_queue_continues(store, monkeypatch, tmp_path):
-    latex = "\\documentclass{article}\n\\begin{document}\n" + "Java API services. " * 30 + "\\end{document}"
-    store.put("profile", "resume", reference(latex))
+    store.put("profile", "resume", {"text": "Java API services. " * 30})
     store.put("application_answers", "current", {"text": "Q001 | Work authorization\nAnswer: Yes"})
     for role_id in ("r1", "r2", "r3"):
         store.put("role", role_id, {"company": role_id, "title": "Engineer",
@@ -82,27 +79,25 @@ def test_resume_gap_blocks_only_that_role_and_queue_continues(store, monkeypatch
     monkeypatch.setattr("agent.apply_browser.sync_playwright", lambda: nullcontext(object()))
     monkeypatch.setattr("agent.apply_browser._connect_chrome", lambda *args: (browser, 12345))
     monkeypatch.setattr("agent.apply_browser._job_description", lambda *args: "Java API services. " * 30)
-    build = Mock(side_effect=[ResumeCoverageGap(67, ["SQL"]),
-                              {"id": "r2:version", "match_percent": 100},
-                              {"id": "r3:version", "match_percent": 67}])
-    monkeypatch.setattr("agent.latex_resume.create_for_role", build)
+    build = Mock(side_effect=[{"id": "r1:version", "match_percent": 67, "requirements": ["Java", "API", "SQL"]},
+                              {"id": "r2:version", "match_percent": 100, "requirements": ["Java", "API", "SQL"]},
+                              {"id": "r3:version", "match_percent": 67, "requirements": ["Java", "API", "SQL"]}])
+    monkeypatch.setattr("agent.resume_builder.build_resume_for_role", build)
     monkeypatch.setattr("agent.apply_browser._save_pdf", lambda *args: tmp_path / "r2.pdf")
     fill = Mock(return_value=("needs review", []))
     monkeypatch.setattr("agent.apply_browser._complete_form", fill)
     result = prepare_selected({}, store, ["r1", "r2", "r3"], lambda *_: None,
                               max_concurrency=1, auto_submit=True)
-    assert [item["status"] for item in result["applications"]] == ["resume gap", "needs review", "needs review"]
+    assert [item["status"] for item in result["applications"]] == ["needs review", "needs review", "needs review"]
     assert store.get("application_attempt", "r1")["match_percent"] == 67
     assert store.get("application_attempt", "r2")["match_percent"] == 100
     assert store.get("application_attempt", "r3")["match_percent"] == 67
     assert "67% literal JD phrase overlap" in store.get("application_attempt", "r3")["pending"][0]
-    assert fill.call_args_list[0].args[-1] is True
-    assert fill.call_args_list[1].args[-1] is False
+    assert [call.args[-1] for call in fill.call_args_list] == [False, True, False]
 
 
 def test_resume_is_generated_with_no_answer_bank(store, monkeypatch, tmp_path):
-    latex = "\\documentclass{article}\n\\begin{document}\n" + "Java API services. " * 30 + "\\end{document}"
-    store.put("profile", "resume", reference(latex))
+    store.put("profile", "resume", {"text": "Java API services. " * 30})
     store.put("role", "r1", {"company": "Acme", "title": "Engineer",
                                    "url": "https://example.com/r1"})
     page = Mock(url="https://example.com/apply")
@@ -113,7 +108,7 @@ def test_resume_is_generated_with_no_answer_bank(store, monkeypatch, tmp_path):
     monkeypatch.setattr("agent.apply_browser._connect_chrome", lambda *args: (browser, 12345))
     monkeypatch.setattr("agent.apply_browser._job_description", lambda *args: "Java API services. " * 30)
     build = Mock(return_value={"id": "r1:version", "match_percent": 67})
-    monkeypatch.setattr("agent.latex_resume.create_for_role", build)
+    monkeypatch.setattr("agent.resume_builder.build_resume_for_role", build)
     monkeypatch.setattr("agent.apply_browser._save_pdf", lambda *args: tmp_path / "r1.pdf")
     fill = Mock(return_value=("needs answers", ["Work authorization"]))
     monkeypatch.setattr("agent.apply_browser._complete_form", fill)

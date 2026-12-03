@@ -36,8 +36,5 @@ screenshots/
 .vscode/
 build/
 resume.txt
-overleaf-worker/projects.json
-overleaf-worker/.env
-overleaf-worker/cache/
 
 google_client_secret.json

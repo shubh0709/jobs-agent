@@ -23,7 +23,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project.optional-dependencies]
-local = ["playwright>=1.65.2", "streamlit>=1.67,<1.68"]
+local = ["playwright>=1.65.2"]
 
 [tool.setuptools.packages.find]
 include = ["agent*"]

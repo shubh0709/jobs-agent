@@ -1,31 +1,8 @@
-"""AWS Lambda entry point for the private dashboard: one page, behind a username and password.
+"""Local dashboard page and API adapter.
 
-Routes (all on the function's own web link):
-  GET  /             the page, or the login form when not signed in
-  POST /login        check the username and password, set a signed session cookie
-  GET  /api/data     everything but roles: actions, queue, pipeline, recruiters, calls
-  GET  /api/roles    the open roles from the latest read of the job feeds
-  GET  /api/today    actions and queue only (kept for the simple view)
-  POST /api/done     mark one action, lead or call-back done
-  POST /api/undo     take a done mark back
-  POST /api/close    close an application with a reason; {undo: true} re-opens it
-  POST /api/interviewed   mark an application's interview as done; {undo: true} takes it back
-  GET  /api/status   when mail and career sites were last checked
-  POST /api/note     save the owner's note on an application or a recruiter
-  POST /api/snooze   hide an action until a later day; /api/unsnooze brings it back
-  POST /api/applied  record that the owner applied to a role; /api/unapplied takes it back
-  POST /api/call/update and /api/call/delete   edit or remove a logged call
-  POST /api/run      start a daily run in the background
-  POST /api/draft    put an action's draft into the owner's Gmail Drafts (never sends)
-  POST /api/tailor   resume suggestions for one role (optionally with a pasted description)
-  POST /api/ask      log a person asked for a referral; /api/ask/update and /api/ask/delete
-  POST /api/call     log a phone call (number, name, company, note, callback)
-  GET  /api/calls    recent calls, each with whoever the number is known to belong to
-  GET  /api/lookup   who a number belongs to (?number=...)
-
-It reads and writes the same DynamoDB records as the daily job. The session cookie carries only
-an expiry time and a signature made with a secret from Parameter Store, so it cannot be forged
-or extended, and it is never readable by page scripts.
+The local server in ``scripts/local.py`` uses this module for the company and application
+endpoints. It owns the session checks and record updates; the local server allowlists the active
+API surface.
 """
 
 import base64
@@ -47,7 +24,6 @@ from agent.asks import ASK_KIND, STATUSES, new_ask, nudges, same_person
 from agent.calls import new_call, who_is
 from agent.company_import import rows_from_upload
 from agent.company_keys import company_key
-from agent.latex_reference import reference as latex_reference
 from agent.marks import (
     AUTO_CLOSE_AFTER_DAYS,
     CLOSED_KIND,
@@ -593,7 +569,6 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
                             "resume_url": saved.get("resume_url", ""),
                             **{key: saved.get(key, "") for key in ("name", "email", "phone", "linkedin_url", "portfolio_url", "github_url")},
                             "resume_name": resume.get("filename", ""),
-                            "resume_has_latex": bool(resume.get("latex")),
                             "resume_has_text": bool(resume.get("text")),
                             "resume_has_file": bool(resume.get("content"))})
 
@@ -645,22 +620,6 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
             "resume_url": "",
         })
         return _reply(200, {"ok": True, "filename": filename, "characters": len(text)})
-
-    if method == "POST" and path == "/api/resume/latex":
-        data = json.loads(_body(event) or "{}")
-        try:
-            record = latex_reference(data.get("latex", ""))
-        except (ValueError, TypeError) as error:
-            return _reply(400, {"error": str(error)})
-        store.put("profile", "resume", record)
-        settings = store.get("application_settings", "current") or {}
-        store.put("application_settings", "current", {
-            **{k: v for k, v in settings.items() if k not in (KIND, ID)}, "resume_url": ""})
-        return _reply(200, {"ok": True, "characters": len(record["text"])})
-
-    if method == "GET" and path == "/api/resume/reference":
-        resume = store.get("profile", "resume") or {}
-        return _reply(200, {"latex": resume.get("latex", "")})
 
     if method == "GET" and path == "/api/resume-version":
         version_id = (event.get("queryStringParameters") or {}).get("id", "")

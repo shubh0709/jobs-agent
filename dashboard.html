@@ -72,9 +72,6 @@
   .codex-panel .activity-list { max-height:none; }
   .codex-entry { border-left:3px solid var(--accent); padding:.4rem .6rem; margin:.45rem 0; background:var(--bg); border-radius:.3rem; }
   .codex-entry .row { justify-content:space-between; }
-  dialog.playground { width:min(60rem,calc(100vw - 2rem)); max-height:85vh; overflow:auto; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:.7rem; padding:1rem; }
-  dialog.playground::backdrop { background:#0009; }
-  .playground-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(16rem,1fr)); gap:.5rem; }
   @media (max-width:900px) { .application-layout { grid-template-columns:1fr; } .codex-panel { position:static; max-height:25rem; } }
 </style>
 <header>
@@ -86,15 +83,13 @@
   <div class="run-head"><strong>Career sites activity</strong><span id="run-state" class="muted">Ready</span></div>
   <ol id="run-steps"><li>1. Find career pages</li><li>2. Read open roles</li><li>3. Save roles</li></ol>
   <details open><summary>Live output</summary><pre id="run-log">No refresh is running. Saved results are shown below.</pre></details>
-  <div class="muted">Shows actions, feed counts and errors. The model does not provide private reasoning.</div>
+  <div class="muted">Shows company discovery progress, role counts and feed errors.</div>
 </section>
 <main id="view"></main>
 <script>
 const TABS = ["Roles", "Application activity", "Companies", "Settings"];
-const STAGE = { outreach: "Recruiter reached out", application_received: "Applied", assessment: "Test / AI interview", interview: "Interview", offer: "Offer", rejection: "Rejected", other: "Other" };
-const TYPE_TAG = { "Interview invite": "red", "Reply": "red", "Call back": "red", "Complete task": "amber", "Prepare": "amber", "Follow up": "blue", "Referral follow-up": "blue", "Ask referral": "green", "Find referrer": "" };
 const tabFromHash = () => { const hash = decodeURIComponent(location.hash.slice(1)); return ({ resume: "Settings", answers: "Settings" }[hash] || hash || "Roles"); };
-const state = { tab: tabFromHash(), data: null, roles: null, chip: "All", role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "newest", sort: "posted_desc", shown: 150, selected: new Set(), browserMode: "isolated" }, pchip: "Active", queue: { q: "", source: "", city: "" }, rq: "" };
+const state = { tab: tabFromHash(), data: null, roles: null, role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "newest", sort: "posted_desc", shown: 150, selected: new Set(), browserMode: "isolated" } };
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const link = (text, href) => { const a = el("a", "", text); a.href = href; if (!href.startsWith("tel:")) { a.target = "_blank"; a.rel = "noopener"; } return a; };
@@ -141,12 +136,10 @@ function renderApplicationActivity() {
   if (!window.LOCAL_MODE) { view().append(el("p", "muted", "Application activity is available in the local dashboard.")); return; }
   const root = el("div", "application-layout"), left = el("div", "application-main"), side = el("aside", "card codex-panel"), activityList = el("div", "activity-list"); view().append(root);
   root.append(left, side);
-  const heading = el("div", "row"), resumeQueue = el("button", "", "Resume queued jobs"), openPlayground = el("button", "", "Whole playground"); heading.style.justifyContent = "space-between"; heading.append(el("h2", "", "Chrome application queue"), resumeQueue, openPlayground); left.append(heading);
+  const heading = el("div", "row"), resumeQueue = el("button", "", "Resume queued jobs"); heading.style.justifyContent = "space-between"; heading.append(el("h2", "", "Chrome application queue"), resumeQueue); left.append(heading);
   resumeQueue.onclick = async () => { resumeQueue.disabled = true; try { const result = await api("/api/application-queue/start", {}); say(result.message); } catch (error) { say(error.message); } };
-  const playground = el("dialog", "playground"), pgHead = el("div", "row"), pgTitle = el("div", "company", "Whole playground"), pgClose = el("button", "", "Close"), pgServices = el("div", "playground-grid"), pgChanges = el("div", "activity-list"); pgHead.style.justifyContent = "space-between"; pgHead.append(pgTitle, pgClose); playground.append(pgHead, el("p", "muted", "Live view of local workers, browser sessions, PDF generation, and database writes."), pgServices, el("h2", "", "Recent database changes"), pgChanges); view().append(playground);
-  openPlayground.onclick = () => playground.showModal(); pgClose.onclick = () => playground.close();
   const activityHeading = el("div", "row"), copyActivity = el("button", "", "Copy all activity"); activityHeading.style.justifyContent = "space-between"; activityHeading.append(el("div", "company", "Codex and resume activity"), copyActivity);
-  side.append(activityHeading, el("p", "muted", "Live tailoring steps and evidence checks. Coverage is the share of tracked job requirements found in the PDF; it is a phrase check, not a measure of your overall fit. Unsupported means no evidence was found in your resume or answer bank, so the claim is left out."), link("Download persistent diagnostics", "/api/resume-diagnostics"), activityList);
+  side.append(activityHeading, el("p", "muted", "Live tailoring steps and evidence checks. Unsupported requirements are left out when your resume and answer bank do not support them."), activityList);
   const summary = el("div", "card"), grid = el("div", "activity-grid"), queue = el("section", "card"), files = el("section", "card"), records = el("section", "card"), history = el("section", "card"), log = el("details", "card");
   const logTitle = el("summary", "company", "Operation log"), logBody = el("pre"), copyAll = el("button", "", "Copy all logs"); log.append(logTitle, copyAll, logBody);
   const copyLog = async (content, button) => { try { await navigator.clipboard.writeText(content); const label = button.textContent; button.textContent = "Copied"; setTimeout(() => button.textContent = label, 1400); } catch (error) { say("Could not copy: " + error.message); } };
@@ -156,7 +149,6 @@ function renderApplicationActivity() {
     if (state.tab !== "Application activity" || !root.isConnected) return;
     try {
       const data = await api("/api/application-activity"), run = data.run;
-      const playgroundData = await api("/api/playground");
       const pending = run.items.filter(item => item.status === "queued" || item.status === "working");
       const finished = run.items.filter(item => item.status === "completed" || item.status === "done" || item.status === "stopped");
       const active = pending.filter(item => item.status === "working").length, waiting = pending.length - active;
@@ -175,11 +167,12 @@ function renderApplicationActivity() {
       const rlist = el("div", "activity-list"); records.append(rlist);
       if (!data.attempts.length) rlist.append(el("p", "muted", "No application records saved yet."));
       for (const row of data.attempts) {
-        const status = row.status === "error" && /^Reference resume supports only \d+%/.test(row.error || "") ? "resume gap" : row.status;
-        const card = el("div", "activity-item " + (["error", "resume gap"].includes(status) ? "error" : row.applied ? "saved" : ""));
-        card.append(el("div", "company", `${row.company} · ${row.title}`), tag(row.applied ? "Applied" : status || "Saved", row.applied ? "green" : ["error", "resume gap"].includes(status) ? "red" : "blue"));
+        const status = row.status;
+        const card = el("div", "activity-item " + (status === "error" ? "error" : row.applied ? "saved" : ""));
+        card.append(el("div", "company", `${row.company} · ${row.title}`), tag(row.applied ? "Applied" : status || "Saved", row.applied ? "green" : status === "error" ? "red" : "blue"));
         if (row.baseline_percent != null && row.achievable_percent != null) card.append(el("div", "muted", `Tracked requirements found in PDF: ${row.match_percent}%. ${row.baseline_percent}% were already in the resume; up to ${row.achievable_percent}% had evidence available in the resume or answer bank.`));
         else if (row.match_percent != null) card.append(el("div", "muted", `${row.match_percent}% of tracked job requirements were found in the PDF (phrase check; not an overall fit score).`));
+        if (row.tailoring_revisions) card.append(el("div", "muted", `Resume refinement passes: ${row.tailoring_revisions}${row.tailoring_stop_reason ? ` · ${row.tailoring_stop_reason}` : ""}`));
         if (row.resume_version_id) card.append(el("div", "muted", "Resume version: " + row.resume_version_id));
         if (row.resume_path) card.append(el("code", "activity-path", row.resume_path));
         if (row.pending?.length) card.append(el("div", "muted", "Needs your review on the application page: " + row.pending.map(applicationPendingText).join(", ")));
@@ -228,97 +221,23 @@ function renderApplicationActivity() {
       const activityText = recent.slice().reverse().map(event => { const role = run.items.find(item => item.id === event.id), time = new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); return `${time} · ${role?.company || event.id}: ${event.message}`; }).join("\n");
       logBody.textContent = operationText;
       copyAll.onclick = () => copyLog(`Operation log\n${operationText}\n\nAgent activity\n${activityText || "No agent activity yet."}`, copyAll);
-      pgServices.replaceChildren();
-      for (const service of playgroundData.services) { const card = el("div", "activity-item " + (service.status === "running" || service.status === "ready" ? "working" : "")); card.append(el("div", "company", service.name), tag(service.status, service.status === "running" || service.status === "ready" ? "green" : service.status === "stopped" ? "" : "amber"), el("div", "muted", service.detail)); pgServices.append(card); }
-      pgChanges.replaceChildren();
-      const changes = playgroundData.database_changes || [];
-      if (!changes.length) pgChanges.append(el("p", "muted", "No writes recorded in this local dashboard session yet."));
-      for (const change of changes.slice().reverse()) { const time = new Date(change.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), card = el("div", "activity-item"); card.append(el("div", "company", `${change.operation.toUpperCase()} · ${change.kind}`), el("code", "activity-path", change.id), el("div", "muted", time)); pgChanges.append(card); }
     } catch (error) { summary.textContent = error.message; }
     setTimeout(draw, 1500);
   };
   draw();
 }
-function doneButton(key, card, info) {
-  const b = el("button", "", "Done");
-  b.onclick = async () => { b.disabled = true; await api("/api/done", { key, info }); await load(); };
-  return b;
-}
-function doneSection(filter) {
-  const all = (state.data.done_list || []).filter(filter);
-  section(all.filter(d => d.how !== "dismissed"), "Done", "done");
-  section(all.filter(d => d.how === "dismissed"), "Dismissed", "dismissed");
-}
-function section(items, title, word) {
-  if (!items.length) return;
-  const box = el("details"), sum = el("summary", "muted", `${title} in the last 7 days (${items.length})`);
-  sum.style.cssText = "cursor:pointer;margin:1rem 0 .5rem"; box.append(sum);
-  for (const d of items) {
-    const c = el("div", "card"), top = el("div", "top"), info = el("div"), undo = el("button", "", "Undo");
-    info.append(el("div", "company", d.company || d.key), el("div", "muted", [d.type, d.what, word + " " + d.on].filter(Boolean).join(" · ")));
-    undo.onclick = async () => { undo.disabled = true; await api("/api/undo", { key: d.key }); await load(); say("Undone. If it is not back in the list, it returns at the next refresh."); };
-    top.append(info, undo); c.append(top); box.append(c);
-  }
-  view().append(box);
-}
-const isNew = (firstSeenAt) => { const prev = ((state.data || {}).status || {}).previous_roles_checked_at; return Boolean(firstSeenAt && prev && firstSeenAt > prev); };
+const isNew = (firstSeenAt) => { const previous = (state.data || {}).previous_roles_checked_at || ""; return Boolean(firstSeenAt && previous && firstSeenAt > previous); };
 function when(iso) {
   if (!iso) return "never";
   const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return today ? "today " + time : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
 }
-function noteBox(kind, key, text) {
-  const t = el("textarea"); t.placeholder = "Your notes"; t.value = text || "";
-  t.onchange = async () => { await api("/api/note", { kind, key, text: t.value }); say("Note saved"); };
-  return t;
-}
-
-function tailorBox(roleId) {
-  const wrap = el("div"), btn = el("button", "", "Suggest resume tweaks"), out = el("div");
-  wrap.style.marginTop = ".5rem"; wrap.append(btn, out);
-  const chips = (title, words, colour) => { if (!words.length) return; out.append(el("div", "muted", title)); const row = el("div"); words.forEach(w => row.append(tag(w, colour))); out.append(row); };
-  const listOf = (title, items) => { if (!items.length) return; out.append(el("div", "muted", title)); const ul = el("ul"); ul.style.cssText = "margin:.2rem 0 .5rem;padding-left:1.1rem"; items.forEach(i => ul.append(el("li", "", i))); out.append(ul); };
-  async function ask(description) {
-    btn.disabled = true; out.replaceChildren(el("div", "muted", "Reading the job and comparing it with your resume…"));
-    let r; try { r = await api("/api/tailor", { id: roleId, description: description || "" }); } catch (e) { r = { ok: false, error: e.message }; }
-    btn.disabled = false; out.replaceChildren();
-    if (!r.ok) {
-      out.append(el("div", "muted", r.error || "That did not work."));
-      if (r.needs_description) { const box = el("textarea"); box.placeholder = "Paste the job description here"; box.style.minHeight = "6rem"; const go = el("button", "", "Use this description"); go.onclick = () => ask(box.value); out.append(box, go); }
-      return;
-    }
-    const head = el("div"); head.style.margin = ".5rem 0 .3rem"; head.append(tag("Fit: " + r.fit, r.fit === "strong" ? "green" : r.fit === "partial" ? "amber" : "red"), document.createTextNode(r.summary)); out.append(head);
-    chips("Job keywords already in your resume", r.keywords_in_resume, "green");
-    chips("Job keywords not in your resume (your call whether to add)", r.keywords_missing, "amber");
-    chips("Add to your Skills section (your experience already shows these)", r.skills_to_add, "blue");
-    chips("In your Skills, but no bullet shows it: consider mentioning it in a bullet", r.skills_without_evidence, "");
-    listOf("Experience: small tweaks", r.experience_tweaks.map(t => `"${t.where}" → ${t.change} (brings out: ${t.keyword})`));
-    listOf("What the job asks for that your resume does not show", r.mismatches);
-  }
-  btn.onclick = () => ask("");
-  return wrap;
-}
-
-const daysFrom = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 function picker(label, options, onPick) {
   const s = el("select"); const first = el("option", "", label); first.value = ""; s.append(first);
   for (const [value, text] of options) { const o = el("option", "", text); o.value = value; s.append(o); }
   s.onchange = async () => { if (s.value) { s.disabled = true; try { await onPick(s.value); } catch (e) { say(e.message); } finally { s.disabled = false; } } };
   return s;
-}
-const snoozePicker = (key, info) => picker("Snooze…", [["1", "Until tomorrow"], ["3", "3 days"], ["7", "1 week"]],
-  async (days) => { await api("/api/snooze", { key, days: Number(days), info }); await load(); say("Snoozed"); });
-const CLOSE_REASONS = [["no response", "No response"], ["rejected", "Rejected"], ["not interested", "Not interested"], ["other", "Other reason"]];
-const closePicker = (appKey) => picker("Close…", CLOSE_REASONS, async (reason) => { await api("/api/close", { key: appKey, reason }); await load(); say("Closed. It is under Closed in Pipeline, and re-opens if they write again."); });
-const appOf = (key) => { const p = key.split(":"); return ["reply", "followup", "prepare"].includes(p[0]) && p.length >= 3 ? p.slice(1, -1).join(":") : ""; };
-function morePicker(a, info) {
-  const options = [["dismiss", "Dismiss: not doing this"]], app = appOf(a.key);
-  if (app) for (const [value, text] of CLOSE_REASONS) options.push(["close:" + value, "Close application: " + text.toLowerCase()]);
-  return picker("More…", options, async (choice) => {
-    if (choice === "dismiss") { await api("/api/done", { key: a.key, info, dismissed: true }); await load(); say("Dismissed. Undo is under Dismissed at the bottom."); }
-    else { await api("/api/close", { key: app, reason: choice.slice(6) }); await load(); say("Application closed. Reopen it from Pipeline > Closed."); }
-  });
 }
 function appliedControl(roleId, applied) {
   if (applied) {
@@ -327,7 +246,7 @@ function appliedControl(roleId, applied) {
     wrap.append(tag("Applied", "green"), undo); return wrap;
   }
   return picker("I applied…", [["referral", "Through a referral"], ["direct", "Directly"], ["recruiter", "Through a recruiter"]],
-    async (via) => { await api("/api/applied", { id: roleId, via }); state.roles = null; await load(); say("Added to Pipeline"); });
+    async (via) => { await api("/api/applied", { id: roleId, via }); state.roles = null; await load(); say("Application tracked"); });
 }
 function attachResumeControl(roleId) {
   const wrap = el("span"), file = el("input"), button = el("button", "", "Attach resume used");
@@ -336,157 +255,6 @@ function attachResumeControl(roleId) {
   file.onchange = async () => { const chosen = file.files[0]; if (!chosen) return; if (chosen.size > 5000000) return say("Choose a resume under 5 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); await api("/api/resume-version/upload", { id: roleId, filename: chosen.name, content: btoa(binary) }); state.roles = null; await load(); say("Resume version attached to this role"); } catch (e) { say(e.message); } };
   wrap.append(file, button); return wrap;
 }
-function heldSection() {
-  const items = state.data.snoozed || [];
-  if (!items.length) return;
-  const box = el("details"), sum = el("summary", "muted", `Snoozed (${items.length})`);
-  sum.style.cssText = "cursor:pointer;margin:1rem 0 .5rem"; box.append(sum);
-  for (const s of items) {
-    const c = el("div", "card"), top = el("div", "top"), info = el("div"), back = el("button", "", "Bring back");
-    info.append(el("div", "company", s.company || s.key), el("div", "muted", [s.type, s.what, "until " + s.until].filter(Boolean).join(" · ")));
-    back.onclick = async () => { back.disabled = true; await api("/api/unsnooze", { key: s.key }); await load(); };
-    top.append(info, back); c.append(top); box.append(c);
-  }
-  view().append(box);
-}
-function summaryLine(d) {
-  const today = daysFrom(0), week = daysFrom(7), open = d.pipeline.filter(p => !p.closed);
-  const facts = [[open.length, "active applications"], [open.filter(p => p.next_date && p.next_date >= today && p.next_date <= week).length, "interviews or tests this week"],
-    [open.filter(p => p.action === "Reply").length, "waiting on you"], [open.filter(p => p.action === "Follow up").length, "follow-ups due"]];
-  const box = el("div", "card row"); box.style.gap = "1.4rem";
-  for (const [n, label] of facts) { const item = el("div"); item.append(el("div", "company", String(n)), el("div", "muted", label)); box.append(item); }
-  view().append(box);
-}
-
-function actionCard(a) {
-  const c = el("div", "card"), top = el("div", "top"), info = el("div");
-  const head = el("div"); head.append(tag(a.type, TYPE_TAG[a.type]), el("span", "company", a.company)); if (isNew(a.first_seen_at)) head.append(document.createTextNode(" "), tag("New", "green"));
-  info.append(head, el("div", "what", a.what), el("div", "muted", a.why));
-  if (a.contact && a.type !== "Call back") info.append(el("div", "muted", "Contact: " + a.contact));
-  const info2 = { type: a.type, company: a.company, what: a.what }, side = el("div", "row"); side.append(snoozePicker(a.key, info2), morePicker(a, info2), doneButton(a.key, c, info2)); top.append(info, side); c.append(top);
-  if (a.draft) {
-    const copy = el("button", "", "Copy draft");
-    copy.onclick = async () => { await navigator.clipboard.writeText(a.draft); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy draft", 1500); };
-    const tools = el("div", "row"); tools.append(copy);
-    if (a.to && a.thread_id) {
-      const make = el("button", "", "Create Gmail draft"), note = el("span", "muted");
-      make.onclick = async () => {
-        make.disabled = true; note.textContent = "Creating…";
-        const r = await api("/api/draft", { key: a.key });
-        if (!r.ok) { note.textContent = r.error || "Could not create the draft."; make.disabled = false; return; }
-        note.replaceChildren("Draft to " + r.to + " is in Gmail. ", link("Open Drafts", "https://mail.google.com/mail/u/0/#drafts"));
-      };
-      tools.append(make, note);
-    }
-    c.append(el("pre", "", a.draft), tools);
-  }
-  if (a.draft_after) {
-    const box = el("details"), sum = el("summary", "muted", "Message for after they accept your request"), copy2 = el("button", "", "Copy message");
-    sum.style.cursor = "pointer"; copy2.onclick = async () => { await navigator.clipboard.writeText(a.draft_after); copy2.textContent = "Copied"; setTimeout(() => copy2.textContent = "Copy message", 1500); };
-    box.append(sum, el("pre", "", a.draft_after), copy2); c.append(box);
-  }
-  const links = el("div", "links row");
-  if (a.link) links.append(link(a.type === "Call back" ? "Call " + a.contact : a.type === "Referral follow-up" ? "Open their profile" : a.type.includes("refer") ? "Open job" : "Open in Gmail", a.link));
-  for (const line of (a.find_people || "").split("\n").filter(Boolean)) { const i = line.indexOf(": "); links.append(link("LinkedIn: " + line.slice(0, i), line.slice(i + 2))); }
-  if (links.children.length) c.append(links);
-  if (a.key.startsWith("role:")) { const row = el("div", "row"); row.style.marginTop = ".5rem"; row.append(appliedControl(a.key.slice(5), false)); c.append(row, askBox(a.company, a.what), tailorBox(a.key.slice(5))); }
-  return c;
-}
-
-const CHIPS = { "All": () => true, "Reply": a => a.type === "Reply" || a.type === "Call back" || a.type === "Interview invite", "Tasks": a => a.type === "Complete task", "Prepare": a => a.type === "Prepare",
-  "Follow up": a => a.type === "Follow up" || a.type === "Referral follow-up", "Referrals": a => a.type === "Ask referral" || a.type === "Find referrer" };
-function renderToday(d) {
-  summaryLine(d);
-  const chips = el("div", "chips");
-  for (const name in CHIPS) {
-    const n = d.actions.filter(CHIPS[name]).length; if (!n && name !== "All") continue;
-    const b = el("button", state.chip === name ? "on" : "", `${name} ${n}`);
-    b.onclick = () => { state.chip = name; render(); }; chips.append(b);
-  }
-  view().append(chips);
-  const shown = d.actions.filter(CHIPS[state.chip] || CHIPS.All);
-  if (!shown.length) view().append(el("p", "muted", "Nothing open here. Use Refresh now to fetch the latest."));
-  shown.forEach(a => view().append(actionCard(a)));
-  heldSection();
-  doneSection(d => !d.key.startsWith("lead:"));
-}
-
-const GROUPS = ["Interview or test coming up", "Waiting on you", "Follow up due", "Waiting on them", "Closed"];
-function groupOf(p) {
-  if (p.closed) return "Closed";
-  if (p.next_date && p.next_date >= daysFrom(0) && p.next_date <= daysFrom(7)) return "Interview or test coming up";
-  return { "Reply": "Waiting on you", "Follow up": "Follow up due" }[p.action] || "Waiting on them";
-}
-const PCHIPS = { "Active": p => groupOf(p) !== "Closed", "Closed": p => groupOf(p) === "Closed", "Action needed": p => ["Waiting on you", "Follow up due", "Interview or test coming up"].includes(groupOf(p)),
-  "This week": p => groupOf(p) === "Interview or test coming up", "Via an agency": p => p.via.length > 0 };
-function pipelineCard(p) {
-  const c = el("div", "card"), head = el("div");
-  const stageText = p.interviewed && p.stage === "interview" ? "Interviewed " + p.interviewed + ", waiting" : STAGE[p.stage] || p.stage;
-  head.append(el("span", "company", p.company), document.createTextNode(" "), tag(stageText, p.stage === "rejection" ? "" : p.stage === "offer" ? "green" : "amber"));
-  if (p.closed) head.append(document.createTextNode(" "), tag("Closed: " + p.closed.reason + (p.closed.on ? " on " + p.closed.on : ""), ""));
-  c.append(head);
-  for (const r of p.roles.slice(0, 8)) c.append(el("div", "what", r.title + (r.stage ? "  ·  " + (STAGE[r.stage] || r.stage) : "")));
-  if (p.roles.length > 8) c.append(el("div", "muted", `and ${p.roles.length - 8} more roles`));
-  const facts = [p.waiting_on && p.waiting_on !== "nobody" ? "Waiting on " + (p.waiting_on === "me" ? "you" : p.waiting_on) : "", `quiet ${p.quiet_days} days`, p.next_date ? "next date " + p.next_date : "", "last activity " + p.last_mail, p.via.length ? "via " + p.via.join(", ") : "", p.mails ? `${p.mails} mails` : "no mail yet"];
-  c.append(el("div", "muted", facts.filter(Boolean).join(" · ")));
-  if (p.next_step) c.append(el("div", "muted", "Next: " + p.next_step));
-  if (p.contacts.length) c.append(el("div", "muted", "Contacts: " + p.contacts.join(", ")));
-  const links = el("div", "links row");
-  if (p.link) links.append(link("Open in Gmail", p.link));
-  if (p.job_link) links.append(link("Open job", p.job_link));
-  const acts = el("div", "row"); acts.style.margin = ".5rem 0";
-  if (p.closed) {
-    if (p.closed.by_me) { const b = el("button", "", "Reopen"); b.onclick = async () => { b.disabled = true; await api("/api/close", { key: p.key, undo: true }); await load(); say("Reopened"); }; acts.append(b); }
-  } else {
-    acts.append(closePicker(p.key));
-    if (p.interviewed_by_me) { const b = el("button", "", "Interview not done yet"); b.onclick = async () => { b.disabled = true; await api("/api/interviewed", { key: p.key, undo: true }); await load(); }; acts.append(b); }
-    else if (!p.interviewed && ["interview", "assessment"].includes(p.stage)) { const b = el("button", "", "Interview done"); b.onclick = async () => { b.disabled = true; await api("/api/interviewed", { key: p.key }); await load(); say("Marked. A follow-up is suggested after 3 quiet days."); }; acts.append(b); }
-  }
-  c.append(links); if (acts.children.length) c.append(acts); c.append(noteBox("application", p.key, p.note));
-  return c;
-}
-function renderPipeline(d) {
-  const chips = el("div", "chips");
-  for (const name in PCHIPS) {
-    const b = el("button", state.pchip === name ? "on" : "", `${name} ${d.pipeline.filter(PCHIPS[name]).length}`);
-    b.onclick = () => { state.pchip = name; render(); }; chips.append(b);
-  }
-  view().append(chips);
-  const shown = d.pipeline.filter(PCHIPS[state.pchip] || PCHIPS.Active);
-  if (!shown.length) view().append(el("p", "muted", "No applications in this view."));
-  for (const group of GROUPS) {
-    const rows = shown.filter(p => groupOf(p) === group);
-    if (!rows.length) continue;
-    if (group === "Closed" && state.pchip !== "Closed") {
-      const box = el("details"), sum = el("summary", "muted", `${group} (${rows.length})`); sum.style.cssText = "cursor:pointer;margin:1rem 0 .5rem";
-      box.append(sum); rows.forEach(p => box.append(pipelineCard(p))); view().append(box);
-    } else { view().append(el("h2", "", `${group} (${rows.length})`)); rows.forEach(p => view().append(pipelineCard(p))); }
-  }
-}
-
-function renderQueue(d) {
-  const f = state.queue, box = el("div", "filters"), out = el("div");
-  const search = el("input"); search.type = "search"; search.placeholder = "Search company or title"; search.value = f.q; search.oninput = () => { f.q = search.value; list(); };
-  const choose = (key, options) => { const s = el("select"); for (const [v, text] of options) { const o = el("option", "", text); o.value = v; s.append(o); } s.value = f[key]; s.onchange = () => { f[key] = s.value; list(); }; return s; };
-  const sources = [...new Set(d.queue.map(q => q.source))].sort().map(s => [s, s]);
-  box.append(search, choose("source", [["", "Any source"], ...sources]), choose("city", [["", "Any city"], ["pune", "Pune"], ["beng|bang", "Bengaluru"], ["remote|work from home", "Remote"], ["hyderabad", "Hyderabad"]]));
-  view().append(box, out);
-  function list() {
-    out.replaceChildren();
-    const q = f.q.toLowerCase(), city = f.city && new RegExp(f.city, "i");
-    const hits = d.queue.filter(x => (!q || (x.company + " " + x.title).toLowerCase().includes(q)) && (!f.source || x.source === f.source) && (!city || city.test(x.location)));
-    out.append(el("p", "muted", hits.length ? `${hits.length} of ${d.queue.length} leads from the last 7 days` : "No leads match."));
-    for (const x of hits) {
-      const c = el("div", "card"), top = el("div", "top"), info = el("div");
-      info.append(el("div", "company", x.company || "Company not named"), el("div", "what", x.title),
-        el("div", "muted", [x.location, x.experience, x.salary, x.source, x.received].filter(Boolean).join(" · ")), link(x.source.startsWith("LinkedIn") ? "Open job" : "Open mail", x.link));
-      top.append(info, doneButton("lead:" + x.id, c, { type: x.source, company: x.company, what: x.title })); c.append(top); out.append(c);
-    }
-  }
-  list();
-  doneSection(x => x.key.startsWith("lead:"));
-}
-
 function renderRoles() {
   const f = state.role, box = el("div", "filters");
   const search = el("input"); search.type = "search"; search.placeholder = "Search company or title"; search.value = f.q;
@@ -512,7 +280,7 @@ function renderRoles() {
     selection.append(selectAll, clear, el("span", "muted", `${f.selected.size} selected`)); out.append(selection);
     const roleCard = (r, withCompany) => {
       const c = el("div", "card"), head = el("div"); if (withCompany) head.append(tag("Tier " + r.tier, r.tier === "A" ? "green" : ""), el("span", "company", r.company)); if (isNew(r.first_seen_at)) head.append(document.createTextNode(" "), tag("New", "green"));
-      c.append(head, el("div", "what", r.title), el("div", "muted", [r.location, r.posted ? "posted " + r.posted : "", r.searched_at ? "searched " + when(r.searched_at) : "", r.connection ? "you know: " + r.connection : ""].filter(Boolean).join(" · ")), link("Open job", r.url)); if (r.attempt_status) c.append(el("div", "muted", `Chrome application: ${r.attempt_status}${r.pending_questions?.length ? " · needs " + r.pending_questions.join(", ") : ""}`)); if (r.resume_version_id) { const version = el("button", "", "Download resume used"), source = el("button", "", "Download LaTeX"); version.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(r.resume_version_id)); const raw = atob(saved.pdf_base64 || saved.file_base64); const bytes = Uint8Array.from(raw, c => c.charCodeAt(0)); const blob = new Blob([bytes], { type: saved.format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : saved.format === "txt" ? "text/plain" : "application/pdf" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = saved.filename || "resume.pdf"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (e) { say(e.message); } }; source.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(r.resume_version_id)); if (!saved.latex) return say("This version was uploaded as a file."); const url = URL.createObjectURL(new Blob([saved.latex], { type: "text/x-tex" })); const a = document.createElement("a"); a.href = url; a.download = "resume.tex"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (e) { say(e.message); } }; c.append(version); if (r.resume_format === "tex") c.append(source); } const row = el("div", "row"); row.style.marginTop = ".5rem"; const select = el("input"); select.type = "checkbox"; select.checked = f.selected.has(r.id); select.onchange = () => { select.checked ? f.selected.add(r.id) : f.selected.delete(r.id); }; row.append(select, el("span", "muted", "Select to apply"), appliedControl(r.id, r.applied), attachResumeControl(r.id)); c.append(row, tailorBox(r.id));
+      c.append(head, el("div", "what", r.title), el("div", "muted", [r.location, r.posted ? "posted " + r.posted : "", r.searched_at ? "searched " + when(r.searched_at) : "", r.connection ? "you know: " + r.connection : ""].filter(Boolean).join(" · ")), link("Open job", r.url)); if (r.attempt_status) c.append(el("div", "muted", `Chrome application: ${r.attempt_status}${r.pending_questions?.length ? " · needs " + r.pending_questions.join(", ") : ""}`)); if (r.resume_version_id) { const version = el("button", "", "Download resume used"); version.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(r.resume_version_id)); const raw = atob(saved.pdf_base64 || saved.file_base64); const bytes = Uint8Array.from(raw, c => c.charCodeAt(0)); const blob = new Blob([bytes], { type: saved.format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : saved.format === "txt" ? "text/plain" : "application/pdf" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = saved.filename || "resume.pdf"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (e) { say(e.message); } }; c.append(version); } const row = el("div", "row"); row.style.marginTop = ".5rem"; const select = el("input"); select.type = "checkbox"; select.checked = f.selected.has(r.id); select.onchange = () => { select.checked ? f.selected.add(r.id) : f.selected.delete(r.id); }; row.append(select, el("span", "muted", "Select to apply"), appliedControl(r.id, r.applied), attachResumeControl(r.id)); c.append(row);
       if (r.attempt_error) c.append(el("div", "muted", r.attempt_error));
       if (r.match_percent !== "" && r.match_percent != null) c.append(el("div", "muted", `${r.match_percent}% measured JD requirement coverage`));
       if (window.LOCAL_MODE && r.attempt_status === "review" && !r.pending_questions?.length) { const submit = el("button", "", "Submit after confirmation"); submit.onclick = async () => { if (!confirm(`Submit the reviewed application for ${r.title} at ${r.company}?\n\nCheck its open Chrome tab before continuing.`)) return; submit.disabled = true; try { const result = await api("/api/application/submit", { id: r.id, confirmed: true }); say(result.message); state.roles = (await api("/api/roles")).roles; list(); } catch (e) { say(e.message); submit.disabled = false; } }; c.append(submit); }
@@ -571,12 +339,12 @@ async function renderSettings() {
   a.id = "answers"; r.id = "resume";
   const answerLabel = el("label", "field", "Answer bank Google Doc link"), resumeLabel = el("label", "field", "Resume Google Drive link");
   answerLabel.append(answer); resumeLabel.append(resumeUrl);
-  const answerRow = el("div", "row"); answerRow.append(answerFile, answerUpload); a.append(el("div", "company", "Answer bank"), answerLabel, saveAnswer, el("p", "muted", "Use a Google Doc link or upload an exported PDF, DOCX or TXT answer file."), answerRow, answerStatus); r.append(el("div", "company", "Resume"), resumeLabel, saveResume, el("p", "muted", "Upload a PDF, DOCX or TXT resume. Tailored PDFs are generated locally without starting Docker or Overleaf.")); row.append(file, upload); r.append(row); v.append(a, r, el("h2", "", "Contact and profile"), detailsBox, save, status);
+  const answerRow = el("div", "row"); answerRow.append(answerFile, answerUpload); a.append(el("div", "company", "Answer bank"), answerLabel, saveAnswer, el("p", "muted", "Use a Google Doc link or upload an exported PDF, DOCX or TXT answer file."), answerRow, answerStatus); r.append(el("div", "company", "Resume"), resumeLabel, saveResume, el("p", "muted", "Upload a PDF, DOCX or TXT resume. Tailored PDFs are generated locally.")); row.append(file, upload); r.append(row); v.append(a, r, el("h2", "", "Contact and profile"), detailsBox, save, status);
   if (window.LOCAL_MODE) { const progress = el("pre", "", "Application queue idle"); v.append(el("h2", "", "Chrome application queue"), progress); watchApplicationProgress(progress, "Settings"); }
   if (window.LOCAL_MODE) { const card = el("div", "card"), label = el("label", "field", "Jobs processed at once"), input = el("input"), hint = el("p", "muted", "Choose 1 to 10 (3 by default). Jobs are taken from the persistent SQLite queue in order."); concurrentJobs = input; input.type = "number"; input.min = "1"; input.max = "10"; input.step = "1"; input.value = "3"; label.append(input); card.append(el("div", "company", "Application queue concurrency"), label, hint); v.insertBefore(card, a); input.onchange = async () => { const count = Number(input.value); if (!Number.isInteger(count) || count < 1 || count > 10) { input.value = String(input.dataset.saved || 3); return say("Choose 1 to 10 concurrent jobs."); } try { await api("/api/application-settings", { max_concurrent_jobs: count }); input.dataset.saved = String(count); say(`Queue limit saved: ${count} jobs at once`); } catch (e) { input.value = String(input.dataset.saved || 3); say(e.message); } }; }
   
   if (window.LOCAL_MODE) { const card = el("div", "card"), label = el("label", "row"), toggle = el("input"); toggle.type = "checkbox"; submitToggle = toggle; label.append(toggle, "Allow submission after I confirm each prepared role"); card.append(el("div", "company", "Application submission"), label, el("p", "muted", "Review the open Chrome tab first. Only a single, clearly labelled final Submit control can be clicked.")); v.insertBefore(card, a); toggle.onchange = async () => { try { await api("/api/application-settings", { allow_confirmed_submit: toggle.checked }); say(toggle.checked ? "Confirmed submission enabled" : "Confirmed submission disabled"); } catch (e) { toggle.checked = !toggle.checked; say(e.message); } }; }
-  if (window.LOCAL_MODE) { const google = el("div", "card"), client = el("input"), clientUpload = el("button", "", "Upload OAuth client"), connect = el("button", "primary", "Connect Google Drive"), connection = el("span", "muted"); client.type = "file"; client.accept = ".json"; const controls = el("div", "row"); controls.append(client, clientUpload, connect, connection); google.append(el("div", "company", "Google Drive connection"), el("p", "muted", "Upload a Google Desktop OAuth client JSON, then connect once. The local application queue requests read-only Docs and Drive access; it does not request Gmail access."), controls); v.insertBefore(google, a); clientUpload.onclick = async () => { const chosen = client.files[0]; if (!chosen) return say("Choose a Google OAuth client JSON file."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); await api("/api/google/client", { content: btoa(binary) }); say("OAuth client saved"); } catch (e) { say(e.message); } }; connect.onclick = async () => { try { await api("/api/google/connect", {}); say("Finish Google sign-in in the opened browser tab."); } catch (e) { say(e.message); } }; const update = async () => { if (state.tab !== "Settings") return; try { const s = await api("/api/google/status"); connection.textContent = s.status === "error" ? s.error : s.status === "running" ? "Waiting for Google sign-in…" : s.connected ? "Connected" : s.has_client ? "Client saved; connect next" : "Not connected"; } catch (e) { connection.textContent = e.message; } setTimeout(update, 2000); }; update(); }
+  if (window.LOCAL_MODE) { const google = el("div", "card"), client = el("input"), clientUpload = el("button", "", "Upload OAuth client"), connect = el("button", "primary", "Connect Google Drive"), connection = el("span", "muted"); client.type = "file"; client.accept = ".json"; const controls = el("div", "row"); controls.append(client, clientUpload, connect, connection); google.append(el("div", "company", "Google Drive connection"), el("p", "muted", "Upload a Google Desktop OAuth client JSON, then connect once to read an optional answer bank."), controls); v.insertBefore(google, a); clientUpload.onclick = async () => { const chosen = client.files[0]; if (!chosen) return say("Choose a Google OAuth client JSON file."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); await api("/api/google/client", { content: btoa(binary) }); say("OAuth client saved"); } catch (e) { say(e.message); } }; connect.onclick = async () => { try { await api("/api/google/connect", {}); say("Finish Google sign-in in the opened browser tab."); } catch (e) { say(e.message); } }; const update = async () => { if (state.tab !== "Settings") return; try { const s = await api("/api/google/status"); connection.textContent = s.status === "error" ? s.error : s.status === "running" ? "Waiting for Google sign-in…" : s.connected ? "Connected" : s.has_client ? "Client saved; connect next" : "Not connected"; } catch (e) { connection.textContent = e.message; } setTimeout(update, 2000); }; update(); }
   if (window.LOCAL_MODE) { const card = el("div", "card"), input = el("input"), open = el("button", "", "Open isolated Chrome for Google sign-in"), label = el("label", "field", "Google account for isolated Chrome"); isolatedEmail = input; input.type = "email"; input.placeholder = "name@gmail.com"; label.append(input); card.append(el("div", "company", "Isolated Chrome"), el("p", "muted", "This profile keeps its own company and Google sign-ins. Sign in once in the Chrome window it opens."), label, open); v.insertBefore(card, a); open.onclick = async () => { try { await api("/api/application-settings", { isolated_google_email: input.value }); const result = await api("/api/chrome/isolated/open", {}); say(result.message); } catch (e) { say(e.message); } }; }
   const settings = await api("/api/application-settings"); answer.value = settings.answer_doc_url; answerStatus.textContent = settings.answer_file_name ? `Uploaded: ${settings.answer_file_name}` : "No answer file uploaded."; resumeUrl.value = settings.resume_url; if (submitToggle) submitToggle.checked = settings.allow_confirmed_submit === true; if (isolatedEmail) isolatedEmail.value = settings.isolated_google_email || ""; if (concurrentJobs) { concurrentJobs.value = String(settings.max_concurrent_jobs || 3); concurrentJobs.dataset.saved = concurrentJobs.value; } for (const key in details) details[key].value = settings[key] || ""; status.textContent = settings.resume_name ? `Uploaded: ${settings.resume_name}` : settings.resume_has_text ? "Resume text is stored; tailored PDFs are generated locally." : "No resume uploaded yet.";
   const target = location.hash.slice(1); if (target === "resume" || target === "answers") { const input = target === "resume" ? resumeUrl : answer; input.focus({ preventScroll: true }); document.getElementById(target).scrollIntoView({ block: "start" }); }
@@ -589,127 +357,6 @@ async function renderSettings() {
 
 const ASK_STATUS = ["asked", "accepted", "referred", "no reply", "declined"];
 const sameCompany = (a, b) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
-function askForm(company, role, onSaved) {
-  const wrap = el("div", "row"), who = el("input"), url = el("input"), save = el("button", "", "Log this ask"), note = el("span", "muted");
-  who.placeholder = "Person you asked"; url.placeholder = "Their LinkedIn link (optional)"; wrap.style.flexWrap = "wrap";
-  const co = company == null ? el("input") : null, ro = company == null ? el("input") : null;
-  if (co) { co.placeholder = "Company"; ro.placeholder = "Role (optional)"; wrap.append(who, co, ro, url, save, note); } else wrap.append(who, url, save, note);
-  save.onclick = async () => {
-    save.disabled = true;
-    const r = await api("/api/ask", { person: who.value, company: co ? co.value : company, role: ro ? ro.value : role, profile_url: url.value });
-    save.disabled = false;
-    if (!r.ok) { note.textContent = r.error || "Could not save."; return; }
-    await onSaved();
-  };
-  return wrap;
-}
-function askBox(company, role) {
-  const box = el("details"), asked = ((state.data || {}).asks || []).filter(a => sameCompany(a.company, company));
-  const sum = el("summary", "muted", asked.length ? `Asked ${asked.length} at ${company}: ` + asked.map(a => `${a.person} (${a.status})`).join(", ") : "Log who you asked for a referral");
-  sum.style.cursor = "pointer"; box.style.margin = ".5rem 0";
-  box.append(sum, askForm(company, role, async () => { await load(); say("Logged. A nudge is suggested after 3 quiet days."); }));
-  return box;
-}
-function renderReferrals(d) {
-  const v = view(), asks = d.asks || [];
-  v.append(el("p", "muted", "People you asked for a referral. Nothing is sent from here: you message them yourself, and this keeps track."));
-  const add = el("div", "card"); add.append(el("div", "company", "Log an ask"), askForm(null, "", async () => { state.tab = "Referrals"; await load(); say("Logged"); })); v.append(add);
-  if (!asks.length) { v.append(el("p", "muted", "Nobody logged yet.")); return; }
-  const groups = [["Waiting to hear", a => a.status === "asked" || a.status === "accepted"], ["Referred", a => a.status === "referred"], ["Closed", a => a.status === "no reply" || a.status === "declined"]];
-  for (const [title, test] of groups) {
-    const rows = asks.filter(test); if (!rows.length) continue;
-    v.append(el("h2", "", `${title} (${rows.length})`));
-    for (const a of rows) {
-      const c = el("div", "card"), top = el("div", "top"), info = el("div"), side = el("div", "row"), pick = el("select"), del = el("button", "", "Delete");
-      const quiet = Math.max(0, Math.floor((Date.now() - new Date(a.touched).getTime()) / 864e5));
-      info.append(el("div", "company", a.person + " · " + a.company), el("div", "muted", [a.role, "asked " + a.on, a.status !== "asked" ? a.status + " " + a.touched : "", test === groups[0][1] ? `quiet ${quiet} days` : ""].filter(Boolean).join(" · ")));
-      for (const s of ASK_STATUS) { const o = el("option", "", s[0].toUpperCase() + s.slice(1)); o.value = s; pick.append(o); } pick.value = a.status;
-      pick.onchange = async () => { pick.disabled = true; await api("/api/ask/update", { id: a.id, status: pick.value }); state.tab = "Referrals"; await load(); };
-      del.onclick = async () => { if (!confirm("Delete this ask?")) return; await api("/api/ask/delete", { id: a.id }); state.tab = "Referrals"; await load(); };
-      side.append(pick, del); top.append(info, side); c.append(top);
-      if (a.profile_url) { const links = el("div", "links row"); links.append(link("Open their profile", a.profile_url)); c.append(links); }
-      const t = el("textarea"); t.placeholder = "Your notes"; t.value = a.note || ""; t.onchange = async () => { await api("/api/ask/update", { id: a.id, note: t.value }); say("Note saved"); }; c.append(t);
-      v.append(c);
-    }
-  }
-}
-
-function renderCoverage(d) {
-  const cov = d.coverage || { total: 0, missing: [] }, v = view();
-  v.append(el("p", "muted", `${cov.total - cov.missing.length} of ${cov.total} companies have a job feed that is read every run. The ${cov.missing.length} below do not: check them by hand.`));
-  for (const tier of ["A", "B", "C", ""]) {
-    const group = cov.missing.filter(c => (c.tier || "") === tier); if (!group.length) continue;
-    v.append(el("h3", "", (tier ? "Tier " + tier : "No tier") + ` (${group.length})`));
-    for (const c of group) {
-      const card = el("div", "card"), head = el("div"); head.append(el("span", "company", c.name));
-      const links = el("div", "links row"); if (c.careers_url) links.append(link("Careers page", c.careers_url));
-      links.append(link("LinkedIn jobs", "https://www.linkedin.com/jobs/search/?keywords=" + encodeURIComponent(c.name + " software engineer") + "&location=India&f_TPR=r604800"));
-      card.append(head, el("div", "muted", [c.system && c.system !== "unknown" ? "hiring system: " + c.system + " (no public list)" : "no feed found", c.connection ? "you know: " + c.connection : ""].filter(Boolean).join(" · ")), links); v.append(card);
-    }
-  }
-}
-
-function renderRecruiters(d) {
-  const search = el("input"), out = el("div"); search.type = "search"; search.placeholder = "Search name, company or email"; search.value = state.rq; search.style.cssText = "width:100%;margin-bottom:.8rem";
-  search.oninput = () => { state.rq = search.value; list(); }; view().append(search, out);
-  function list() {
-    out.replaceChildren(); const q = state.rq.toLowerCase();
-    const hits = d.recruiters.filter(r => !q || [r.name, r.email, ...(r.companies || [])].join(" ").toLowerCase().includes(q));
-    if (!hits.length) out.append(el("p", "muted", "Nobody matches."));
-    for (const r of hits) {
-      const c = el("div", "card"), inProgress = d.pipeline.filter(p => p.contacts.includes(r.email) && !p.closed).length;
-      c.append(el("div", "company", r.name || r.email), el("div", "muted", [(r.companies || []).join(", "), r.last_contact_at ? "last contact " + r.last_contact_at.slice(0, 10) : "", inProgress ? `${inProgress} open application${inProgress > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ")));
-      if (r.last_subject) c.append(el("div", "what", r.last_subject));
-      const links = el("div", "links row"); links.append(link(r.email, "mailto:" + r.email));
-      for (const ph of r.phones || []) links.append(link("Call " + ph, "tel:+91" + ph));
-      c.append(links, noteBox("contact", r.email, r.note)); out.append(c);
-    }
-  }
-  list();
-}
-
-async function renderCalls() {
-  const form = el("div", "card"), grid = el("div", "grid"), f = {};
-  for (const [id, hint, type] of [["number", "Phone number", "tel"], ["name", "Name (if known)", "text"], ["company", "Company", "text"]]) { f[id] = el("input"); f[id].type = type; f[id].placeholder = hint; f[id].autocomplete = "off"; grid.append(f[id]); }
-  f.note = el("input"); f.note.placeholder = "Note: what was said, what to do next"; f.note.style.cssText = "width:100%;margin-top:.5rem";
-  const cb = el("label", "muted row"), tick = el("input"); tick.type = "checkbox"; cb.append(tick, "Needs a call back (adds it to Today)"); cb.style.marginTop = ".5rem";
-  const who = el("button", "", "Who is this?"), save = el("button", "primary", "Save call"), result = el("span", "muted"), row = el("div", "row"); row.style.marginTop = ".6rem"; row.append(who, save, result);
-  const describe = (known) => known.length ? known.map(k => [k.name, k.company].filter(Boolean).join(", ") + " (" + k.source + ")").join(" | ") : "Not a number I know yet.";
-  who.onclick = async () => { result.textContent = describe((await api("/api/lookup?number=" + encodeURIComponent(f.number.value))).known); };
-  save.onclick = async () => {
-    const d = await api("/api/call", { number: f.number.value, name: f.name.value, company: f.company.value, note: f.note.value, callback: tick.checked });
-    if (d.error) { result.textContent = d.error; return; }
-    state.tab = "Calls"; await load(); say("Call saved");
-  };
-  form.append(grid, f.note, cb, row); view().append(form, el("h2", "", "Recent calls"));
-  for (const c of (await api("/api/calls")).calls) view().append(callCard(c, describe));
-}
-function callCard(c, describe) {
-  const card = el("div", "card");
-  function show() {
-    card.replaceChildren();
-    const top = el("div", "top"), info = el("div"), edit = el("button", "", "Edit");
-    info.append(el("div", "company", [c.name, c.company].filter(Boolean).join(", ") || c.number), el("div", "muted", c.number + " · " + c.at.slice(0, 10) + (c.callback ? " · call back" : "")));
-    if (c.note) info.append(el("div", "what", c.note));
-    const others = c.known.filter(k => k.source.startsWith("email")); if (others.length) info.append(el("div", "muted", "Matches: " + describe(others)));
-    info.append(link("Call " + c.number, "tel:+91" + c.number));
-    edit.onclick = editing; top.append(info, edit); card.append(top);
-  }
-  function editing() {
-    card.replaceChildren();
-    const grid = el("div", "grid"), g = {};
-    for (const [id, hint] of [["name", "Name"], ["company", "Company"]]) { g[id] = el("input"); g[id].placeholder = hint; g[id].value = c[id] || ""; grid.append(g[id]); }
-    g.note = el("input"); g.note.placeholder = "Note"; g.note.value = c.note || ""; g.note.style.cssText = "width:100%;margin-top:.5rem";
-    const cb = el("label", "muted row"), tick = el("input"); tick.type = "checkbox"; tick.checked = Boolean(c.callback); cb.append(tick, "Needs a call back"); cb.style.marginTop = ".5rem";
-    const save = el("button", "primary", "Save"), cancel = el("button", "", "Cancel"), remove = el("button", "", "Delete call"), row = el("div", "row"); row.style.marginTop = ".6rem";
-    save.onclick = async () => { await api("/api/call/update", { id: c.id, name: g.name.value, company: g.company.value, note: g.note.value, callback: tick.checked }); state.tab = "Calls"; await load(); say("Call updated"); };
-    cancel.onclick = show;
-    remove.onclick = async () => { if (!confirm("Delete this call?")) return; await api("/api/call/delete", { id: c.id }); state.tab = "Calls"; await load(); say("Call deleted"); };
-    row.append(save, cancel, remove); card.append(el("div", "muted", "Editing the call from " + c.number), grid, g.note, cb, row);
-  }
-  show(); return card;
-}
-
 function render() {
   const d = state.data;
   const nav = document.getElementById("nav"); nav.replaceChildren();
@@ -719,11 +366,11 @@ function render() {
   }
   view().replaceChildren();
   if (!d) { view().append(el("p", "muted", "Loading…")); return; }
-  const s = d.status || {};
+  const s = d.status || d || {};
   document.getElementById("date").textContent = `Company websites last checked ${when(s.roles_checked_at)}`;
   ({ Roles: renderRoles, "Application activity": renderApplicationActivity, Companies: renderCompanies, Settings: renderSettings }[state.tab] || renderRoles)(d);
 }
-async function load() { state.data = await api("/api/data"); say(""); render(); }
+async function load() { state.data = await api("/api/status"); say(""); render(); }
 
 let lastRunSeq = 0;
 function showRunEvent(event, hydrate = false) {
@@ -758,27 +405,15 @@ async function initLocalProgress() {
   stream.onmessage = message => showRunEvent(JSON.parse(message.data));
 }
 
-async function startRun(what, label) {
+async function startRun() {
   try {
-    if (window.LOCAL_MODE) {
-      await api("/api/run", { what });
-      say("Career sites refresh started. Follow its steps above.");
-      return;
-    }
-    const before = (await api("/api/status")).roles_checked_at || "";
-    await api("/api/run", { what }); say(label + " started…");
-    for (let tries = 0; tries < 36; tries++) {  // up to six minutes
-      await new Promise(r => setTimeout(r, 10000));
-      const now = (await api("/api/status")).roles_checked_at || "";
-      if (now !== before) { state.roles = null; await load(); say(label + " finished"); return; }
-      say(`${label} running… ${(tries + 1) * 10}s`);
-    }
-    say(label + " is taking longer than usual. Reload the page in a few minutes.");
+    await api("/api/run", { what: "roles" });
+    say("Company website check started. Follow its steps above.");
   } catch (e) {
     say(e.message);
   }
 }
-document.getElementById("check-roles").onclick = () => startRun("roles", "Career sites check");
+document.getElementById("check-roles").onclick = startRun;
 if (!TABS.includes(state.tab)) state.tab = "Roles";
 window.addEventListener("hashchange", () => { state.tab = tabFromHash(); if (!TABS.includes(state.tab)) state.tab = "Roles"; render(); });
 if (window.LOCAL_MODE) initLocalProgress().catch(e => say(e.message));

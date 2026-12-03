@@ -11,7 +11,6 @@ import hashlib
 import io
 import json
 import secrets
-import socket
 import sys
 import threading
 import time
@@ -24,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from agent.auth import DOCUMENT_SCOPES
-from agent.runtime import run_local_roles, suggest_tweaks
+from agent.runtime import run_local_roles
 from agent.settings import load_settings
 from agent.store import open_store
 from dashboard_function import handler, make_session
@@ -42,7 +41,6 @@ class LiveRun:
         self.error = ""
         self.items = []
         self.activity = []
-        self.database_changes = []
 
     def emit(self, stage: str, message: str) -> None:
         with self.condition:
@@ -68,16 +66,7 @@ class LiveRun:
                 "error": self.error,
                 "items": [dict(item) for item in self.items],
                 "activity": list(self.activity),
-                "database_changes": list(self.database_changes),
             }
-
-    def record_database_change(self, operation: str, kind: str, record_id: str) -> None:
-        with self.condition:
-            self.database_changes.append({"at": datetime.now(UTC).isoformat(),
-                                          "operation": operation, "kind": kind,
-                                          "id": record_id})
-            self.database_changes = self.database_changes[-100:]
-            self.condition.notify_all()
 
     def emit_activity(self, role_id: str, message: str) -> None:
         with self.condition:
@@ -147,33 +136,24 @@ class LiveRun:
 
 
 
-class ObservedStore:
-    """Transparent store proxy that records writes for the local playground view."""
-
-    def __init__(self, store, live_run: LiveRun):
-        self._store, self._live_run = store, live_run
-
-    def __getattr__(self, name):
-        return getattr(self._store, name)
-
-    def put(self, kind, record_id, data):
-        result = self._store.put(kind, record_id, data)
-        self._live_run.record_database_change("put", kind, record_id)
-        return result
-
-    def add_if_new(self, kind, record_id, data):
-        result = self._store.add_if_new(kind, record_id, data)
-        if result:
-            self._live_run.record_database_change("add", kind, record_id)
-        return result
-
-    def delete(self, kind, record_id):
-        result = self._store.delete(kind, record_id)
-        self._live_run.record_database_change("delete", kind, record_id)
-        return result
-
-
 QUEUE_KIND = "application_queue_item"
+LOCAL_API = {
+    ("GET", path) for path in (
+        "/api/status", "/api/roles", "/api/companies", "/api/application-settings",
+        "/api/resume-version", "/api/local-progress", "/api/application-progress",
+        "/api/application-activity", "/api/local-resume", "/api/local-events",
+        "/api/application-history", "/api/google/status",
+    )
+} | {
+    ("POST", path) for path in (
+        "/api/run", "/api/company", "/api/companies/import", "/api/company/active",
+        "/api/application-settings", "/api/resume/upload", "/api/answers/upload",
+        "/api/resume-version/upload", "/api/apply",
+        "/api/applied", "/api/unapplied",
+        "/api/application/submit", "/api/application-queue/start",
+        "/api/google/client", "/api/google/connect", "/api/chrome/isolated/open",
+    )
+}
 
 
 def iso_datetime(value):
@@ -239,6 +219,8 @@ def archive_application_results(store, results) -> None:
             "resume_sha256": version.get("pdf_sha256", ""),
             "resume_path": attempt.get("resume_path", ""),
             "resume_match_percent": attempt.get("match_percent", version.get("match_percent")),
+            "tailoring_revisions": attempt.get("tailoring_revisions", version.get("tailoring_revisions", 0)),
+            "tailoring_stop_reason": attempt.get("tailoring_stop_reason", version.get("tailoring_stop_reason", "")),
             "resume_uploaded": attempt.get("resume_uploaded", False),
             "filled_fields": attempt.get("filled_fields", []),
             "pending": attempt.get("pending", result.get("pending", [])),
@@ -293,6 +275,8 @@ def backfill_application_history(store) -> None:
             "resume_sha256": version.get("pdf_sha256", ""),
             "resume_path": attempt.get("resume_path", ""),
             "resume_match_percent": attempt.get("match_percent", version.get("match_percent")),
+            "tailoring_revisions": attempt.get("tailoring_revisions", version.get("tailoring_revisions", 0)),
+            "tailoring_stop_reason": attempt.get("tailoring_stop_reason", version.get("tailoring_stop_reason", "")),
             "resume_uploaded": attempt.get("resume_uploaded", False),
             "filled_fields": attempt.get("filled_fields", []),
             "pending": attempt.get("pending", []), "error": attempt.get("error", ""),
@@ -407,23 +391,9 @@ class LocalTasks:
             self.live_run.start(lambda emit: run_local_roles(self.env, progress=emit,
                                                              store=self.store))
             return {"StatusCode": 202}
-        if task.get("task") in (None, "roles"):
-            result = run_local_roles(self.env, progress=self.live_run.emit, store=self.store)
-        elif task["task"] == "tailor":
-            result = suggest_tweaks(
-                self.env,
-                task.get("id", ""),
-                task.get("description", ""),
-                store=self.store,
-                progress=self.live_run.emit,
-            )
-        elif task["task"] == "draft":
-            result = {
-                "ok": False,
-                "error": "Gmail drafts are unavailable in local mode.",
-            }
-        else:
+        if task.get("task") not in (None, "roles"):
             raise ValueError("Unknown task")
+        result = run_local_roles(self.env, progress=self.live_run.emit, store=self.store)
         return {"Payload": io.BytesIO(json.dumps(result).encode())}
 
 
@@ -446,6 +416,9 @@ def make_handler(env, store, tasks, live_run: LiveRun, apply_run: LiveRun | None
                 return
             if self.command == "POST" and origin and origin != f"http://{self.headers.get('Host', '')}":
                 self._json_error(403, "Requests must come from this dashboard.")
+                return
+            if url.path.startswith("/api/") and (self.command, url.path) not in LOCAL_API:
+                self._json_error(404, "This endpoint is not part of the local application flow.")
                 return
             if self.command == "GET" and url.path == "/api/local-progress":
                 self._json(live_run.snapshot())
@@ -477,6 +450,8 @@ def make_handler(env, store, tasks, live_run: LiveRun, apply_run: LiveRun | None
                                      "missing_requirements": record.get("missing_requirements", []),
                                      "baseline_percent": record.get("baseline_percent"),
                                      "achievable_percent": record.get("achievable_percent"),
+                                     "tailoring_revisions": record.get("tailoring_revisions", 0),
+                                     "tailoring_stop_reason": record.get("tailoring_stop_reason", ""),
                                      "unsupported_requirements": record.get("unsupported_requirements", []),
                                      "supported_missing": record.get("supported_missing", []),
                                      "unresolved_supported": record.get("unresolved_supported", []),
@@ -509,48 +484,6 @@ def make_handler(env, store, tasks, live_run: LiveRun, apply_run: LiveRun | None
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
                 self.wfile.write(content)
-                return
-            if self.command == "GET" and url.path == "/api/playground":
-                queue = apply_run.snapshot()
-                refresh = live_run.snapshot()
-                active = sum(item.get("status") == "working" for item in queue["items"])
-                waiting = sum(item.get("status") == "queued" for item in queue["items"])
-                backend = "PostgreSQL" if getattr(store, "postgres", False) else "SQLite"
-                db_path = ("Configured PostgreSQL database" if getattr(store, "postgres", False)
-                           else str(Path(store.location).resolve()))
-                chrome_status, chrome_detail = "stopped", "No Chrome debugging session detected"
-                try:
-                    from agent.apply_browser import CHROME, _debug_endpoint, PERSONAL_CHROME_PROFILE
-                    isolated_profile = (Path(store.location).parent / "chrome-profile"
-                                        if hasattr(store, "location") else ROOT / "data/chrome-profile")
-                    endpoint = _debug_endpoint(isolated_profile, allow_saved=True)
-                    if endpoint:
-                        with socket.create_connection(("127.0.0.1", endpoint[1]), timeout=0.3):
-                            chrome_status, chrome_detail = "running", f"Isolated Chrome · CDP port {endpoint[1]}"
-                    elif (personal_endpoint := _debug_endpoint(PERSONAL_CHROME_PROFILE)):
-                        with socket.create_connection(("127.0.0.1", personal_endpoint[1]), timeout=0.3):
-                            chrome_status, chrome_detail = "running", "Signed-in Chrome debugging endpoint available"
-                    elif not CHROME.exists():
-                        chrome_detail = "Google Chrome is not installed at the expected macOS path"
-                except (OSError, RuntimeError):
-                    pass
-                services = [
-                    {"name": "Local dashboard and API", "status": "running",
-                     "detail": f"http://127.0.0.1:{self.server.server_port}"},
-                    {"name": "Career-site refresh worker", "status": refresh["status"],
-                     "detail": f"{len(refresh['items'])} queued tasks" if refresh["status"] == "running" else "Idle"},
-                    {"name": "Application queue workers", "status": queue["status"],
-                     "detail": f"{active} active · {waiting} waiting"},
-                    {"name": "Chrome browser", "status": chrome_status, "detail": chrome_detail},
-                    {"name": "Resume PDF renderer", "status": "ready",
-                     "detail": "ReportLab runs inside the application worker"},
-                    {"name": "Overleaf / Docker worker", "status": "stopped",
-                     "detail": "Not used by the default resume tailoring path"},
-                    {"name": f"{backend} database", "status": "available", "detail": db_path},
-                ]
-                self._json({"services": services, "queue": queue,
-                            "database_changes": queue["database_changes"][-50:],
-                            "database": backend, "database_path": db_path})
                 return
             if self.command == "GET" and url.path == "/api/local-resume":
                 from agent.apply_browser import RESUME_DIR
@@ -737,9 +670,6 @@ def make_handler(env, store, tasks, live_run: LiveRun, apply_run: LiveRun | None
                 payload = reply.get("body", "")
                 if url.path == "/" and status == 200:
                     payload = payload.replace(
-                        '<button id="refresh"', '<button id="refresh" hidden'
-                    )
-                    payload = payload.replace(
                         "<script>\nconst TABS",
                         "<script>window.LOCAL_MODE = true;</script>\n<script>\nconst TABS",
                     )
@@ -842,7 +772,7 @@ def main() -> None:
     env["DAILY_FUNCTION"] = "local"
     live_run = LiveRun()
     apply_run = LiveRun()
-    store = ObservedStore(raw_store, apply_run)
+    store = raw_store
     backfill_application_history(store)
     for queued_item in queue_records(store):
         if queued_item.get("status") == "working":

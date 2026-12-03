@@ -44,7 +44,7 @@ def page(app):
         page.set_default_timeout(5000)
         page.goto(app[0])
         page.wait_for_function(
-            "document.querySelector('#date')?.textContent?.startsWith('Mail checked')"
+            "document.querySelector('#date')?.textContent?.startsWith('Company websites last checked')"
         )
         try:
             yield page
@@ -68,6 +68,14 @@ def test_company_can_be_added_paused_and_resumed(app, page):
     assert app[1].get("company", "acmee2e")["active"] is True
 
 
+def test_dashboard_only_exposes_the_company_application_flow(app, page):
+    assert page.locator("#nav button").all_text_contents() == [
+        "Roles", "Application activity", "Companies", "Settings"
+    ]
+    assert page.request.get(app[0] + "/api/data").status == 404
+    assert page.request.get(app[0] + "/api/calls").status == 404
+
+
 def test_profile_settings_survive_reload(app, page):
     page.get_by_role("button", name="Settings", exact=True).click()
     page.get_by_text("No resume uploaded yet.").wait_for()
@@ -80,7 +88,7 @@ def test_profile_settings_survive_reload(app, page):
     assert response.value.status == 200
     page.reload()
     page.wait_for_function(
-        "document.querySelector('#date')?.textContent?.startsWith('Mail checked')"
+        "document.querySelector('#date')?.textContent?.startsWith('Company websites last checked')"
     )
     page.get_by_role("button", name="Settings", exact=True).click()
     page.get_by_text("No resume uploaded yet.").wait_for()
@@ -94,7 +102,7 @@ def test_role_search_filters_real_server_results(app, page):
                                 "last_seen": "2026-12-02", "first_seen_at": "2026-12-02"})
     page.reload()
     page.wait_for_function(
-        "document.querySelector('#date')?.textContent?.startsWith('Mail checked')"
+        "document.querySelector('#date')?.textContent?.startsWith('Company websites last checked')"
     )
     page.get_by_role("button", name="Roles", exact=True).click()
     page.get_by_placeholder("Search company or title").fill("Backend Engineer")
@@ -105,17 +113,27 @@ def test_role_search_filters_real_server_results(app, page):
     page.get_by_text("0 roles").wait_for()
 
 
-def test_callback_appears_on_today(app, page):
-    page.get_by_role("button", name="Calls", exact=True).click()
-    page.get_by_placeholder("Phone number").fill("9876543210")
-    page.get_by_placeholder("Name (if known)").fill("Meera")
-    page.get_by_placeholder("Company", exact=True).fill("Gamma")
-    page.get_by_label("Needs a call back").check()
-    with page.expect_response("**/api/call") as response:
-        page.get_by_role("button", name="Save call").click()
-    assert response.value.status == 200, response.value.text()
-    page.locator("#nav button", has_text="Today").click()
-    page.get_by_text("Gamma").wait_for()
+def test_applied_status_is_durable(app, page):
+    app[1].put("role", "r-applied", {"company": "Acme", "title": "Platform Engineer",
+                                    "url": "https://acme.example/jobs/2", "location": "Remote",
+                                    "last_seen": "2026-12-02", "first_seen_at": "2026-12-02"})
+    app[1].put("resume_version", "r-applied:v1", {"role_id": "r-applied",
+                                                   "pdf_base64": "JVBERi0xLjQ="})
+    app[1].put("application_attempt", "r-applied", {"resume_version_id": "r-applied:v1"})
+    page.reload()
+    page.wait_for_function(
+        "document.querySelector('#date')?.textContent?.startsWith('Company websites last checked')"
+    )
+    page.get_by_text("Platform Engineer").wait_for()
+    page.locator("select").filter(has_text="I applied…").first.select_option("direct")
+    page.get_by_text("Application tracked").wait_for()
+    assert app[1].get("applied", "r-applied")["via"] == "direct"
+    page.reload()
+    page.wait_for_function(
+        "document.querySelector('#date')?.textContent?.startsWith('Company websites last checked')"
+    )
+    page.get_by_text("Hide ones I applied to").click()
+    page.get_by_text("Applied", exact=True).wait_for()
 
 
 def test_activity_stream_has_one_copy_button_for_all_events(app, page):
