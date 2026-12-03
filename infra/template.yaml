@@ -64,6 +64,7 @@ Resources:
       MemorySize: 1024
       Environment:
         Variables:
+          MODEL_PROVIDER: bedrock
           BEDROCK_MODEL_ID: !Ref ModelId
           JOBS_TABLE: !Ref TableName
           SHEET_ID: !Ref SheetId

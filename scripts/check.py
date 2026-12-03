@@ -30,7 +30,12 @@ def check_llm(env) -> str:
     from agent.llm import build_llm
 
     reply = build_llm(env).invoke("Reply with the single word: ready")
-    return f"{env['BEDROCK_MODEL_ID']} replied: {reply.text.strip()[:60]!r}"
+    model = (
+        env.get("BEDROCK_MODEL_ID")
+        if env.get("MODEL_PROVIDER") == "bedrock"
+        else env.get("OPENAI_MODEL", "gpt-4.1-mini")
+    )
+    return f"{model} replied: {str(reply.content).strip()[:60]!r}"
 
 
 def check_gmail(env) -> str:

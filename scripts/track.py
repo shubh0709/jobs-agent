@@ -91,7 +91,11 @@ def main() -> None:
     pairs = summary.pop("pairs")
     summary.pop("emails")
     summary.pop("emails")
-    summary["model"] = env["BEDROCK_MODEL_ID"]
+    summary["model"] = (
+        env["BEDROCK_MODEL_ID"]
+        if env.get("MODEL_PROVIDER") == "bedrock"
+        else env.get("OPENAI_MODEL", "gpt-4.1-mini")
+    )
     summary["judged"] = [
         {
             "from": email.sender_address,

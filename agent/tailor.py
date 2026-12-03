@@ -11,7 +11,9 @@ from typing import Any, Literal
 
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent.codex_cli import CodexModel
 
 MAX_KEYWORDS = 25
 SKILLS_HEADING = re.compile(r"^.*\bskills\b.*$", re.IGNORECASE | re.MULTILINE)
@@ -27,6 +29,7 @@ _FILLER = {
 
 
 class Tweak(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     where: str = Field(
         description="Which existing resume bullet, quoting its first few words."
     )
@@ -37,6 +40,7 @@ class Tweak(BaseModel):
 
 
 class Suggestions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     fit: Literal["strong", "partial", "weak"] = Field(
         description="How well the resume matches what the job asks for."
     )
@@ -77,7 +81,18 @@ PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM), ("human", HUMAN)]
 
 
 def build_tailor(llm) -> Runnable:
+    if isinstance(llm, CodexModel):
+        return _CodexTailor(llm)
     return PROMPT | llm.with_structured_output(Suggestions)
+
+
+class _CodexTailor:
+    def __init__(self, llm):
+        self.llm = llm
+
+    def invoke(self, values):
+        messages = PROMPT.invoke(values).to_messages()
+        return self.llm.with_structured_output(Suggestions).invoke(messages)
 
 
 def _tokens(text: str) -> list[str]:
@@ -107,7 +122,8 @@ _SAME = [
     ("mcp", "model context protocol"),
     ("oop", "object oriented programming"),
     ("nosql", "non relational databases"),
-    ("rest", "restful"),
+    ("rest", "restful", "rest api", "rest apis", "restful api", "restful apis"),
+    ("python3", "python 3"),
 ]
 _GROUP_OF = {"".join(member.split()): group for group in _SAME for member in group}
 
