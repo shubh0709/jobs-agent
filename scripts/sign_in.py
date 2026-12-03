@@ -4,7 +4,7 @@
 
 The OAuth client file defaults to the sibling email-agent project's. The token is saved next to
 this project (gitignored, readable only by you) and grants exactly the permissions in
-agent/auth.py: read mail, create drafts, edit sheets.
+agent/auth.py: read mail and Drive documents, create drafts, edit sheets.
 """
 
 import sys

@@ -42,20 +42,59 @@
   textarea { width:100%; min-height:2.4rem; margin-top:.5rem; resize:vertical; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(9.5rem, 1fr)); gap:.5rem; }
   .grid input { min-width:0; width:100%; }
+  .field { display:block; font-weight:600; margin:.7rem 0 .35rem; }
+  .field input { display:block; width:100%; margin-top:.35rem; font-weight:400; }
+  .quick-links { display:flex; gap:1rem; flex-wrap:wrap; }
+  .settings-card { scroll-margin-top:10rem; }
   h2 { font-size:.8rem; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:1.2rem 0 .5rem; }
   #status { color:var(--muted); font-size:.85rem; }
+  #run-panel { max-width:64rem; margin:.8rem auto 0; padding:.8rem 1rem; background:var(--card); border:1px solid var(--line); border-radius:.6rem; }
+  #run-panel[hidden] { display:none; }
+  #run-panel .run-head { display:flex; justify-content:space-between; gap:1rem; }
+  #run-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); gap:.4rem; margin:.7rem 0; padding:0; list-style:none; }
+  #run-steps li { padding:.45rem .6rem; border:1px solid var(--line); border-radius:.4rem; color:var(--muted); }
+  #run-steps li.active { border-color:var(--accent); color:var(--accent); }
+  #run-steps li.done { border-color:var(--green); color:var(--green); }
+  #run-steps li.error { border-color:var(--red); color:var(--red); }
+  #run-log { max-height:15rem; overflow:auto; margin:.4rem 0 0; white-space:pre-wrap; }
+  .activity-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(18rem,1fr)); gap:.75rem; }
+  .activity-grid > section { min-width:0; }
+  .activity-list { max-height:24rem; overflow:auto; }
+  .activity-item { border-left:3px solid var(--line); padding:.45rem .65rem; margin:.4rem 0; background:var(--bg); border-radius:.3rem; }
+  .activity-item.working { border-left-color:var(--accent); }
+  .activity-item.saved { border-left-color:var(--green); }
+  .activity-item.error { border-left-color:var(--red); }
+  .activity-path { display:block; overflow-wrap:anywhere; font:12px/1.4 ui-monospace,monospace; margin:.3rem 0; }
+  main:has(.application-layout) { max-width:90rem; }
+  .application-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(19rem,1fr); gap:.75rem; align-items:start; }
+  .application-main { min-width:0; }
+  .codex-panel { position:sticky; top:8.8rem; max-height:calc(100vh - 9.5rem); overflow:auto; }
+  .codex-panel .activity-list { max-height:none; }
+  .codex-entry { border-left:3px solid var(--accent); padding:.4rem .6rem; margin:.45rem 0; background:var(--bg); border-radius:.3rem; }
+  .codex-entry .row { justify-content:space-between; }
+  dialog.playground { width:min(60rem,calc(100vw - 2rem)); max-height:85vh; overflow:auto; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:.7rem; padding:1rem; }
+  dialog.playground::backdrop { background:#0009; }
+  .playground-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(16rem,1fr)); gap:.5rem; }
+  @media (max-width:900px) { .application-layout { grid-template-columns:1fr; } .codex-panel { position:static; max-height:25rem; } }
 </style>
 <header>
-  <div class="bar"><h1>Jobs</h1><span id="status"></span><button id="check-roles" title="Reads only the company career feeds. Quick, and no AI is used.">Check career sites</button><button id="refresh" title="Reads mail and career sites: the full daily run.">Refresh all</button></div>
-  <div class="bar" style="padding-top:0"><span id="date" class="muted"></span></div>
+  <div class="bar"><h1>Jobs</h1><span id="status"></span><button id="check-roles" title="Reads the public career listings for your companies.">Check company websites</button></div>
+  <div class="bar" style="padding-top:0;flex-wrap:wrap"><span id="date" class="muted" style="flex:1"></span><span class="quick-links"><a href="#resume">Add resume link</a><a href="#answers">Add answer bank link</a></span></div>
   <nav id="nav"></nav>
 </header>
+<section id="run-panel" hidden aria-live="polite">
+  <div class="run-head"><strong>Career sites activity</strong><span id="run-state" class="muted">Ready</span></div>
+  <ol id="run-steps"><li>1. Find career pages</li><li>2. Read open roles</li><li>3. Save roles</li></ol>
+  <details open><summary>Live output</summary><pre id="run-log">No refresh is running. Saved results are shown below.</pre></details>
+  <div class="muted">Shows actions, feed counts and errors. The model does not provide private reasoning.</div>
+</section>
 <main id="view"></main>
 <script>
-const TABS = ["Today", "Pipeline", "Queue", "Roles", "Referrals", "Recruiters", "Calls", "Coverage"];
+const TABS = ["Roles", "Application activity", "Companies", "Settings"];
 const STAGE = { outreach: "Recruiter reached out", application_received: "Applied", assessment: "Test / AI interview", interview: "Interview", offer: "Offer", rejection: "Rejected", other: "Other" };
 const TYPE_TAG = { "Interview invite": "red", "Reply": "red", "Call back": "red", "Complete task": "amber", "Prepare": "amber", "Follow up": "blue", "Referral follow-up": "blue", "Ask referral": "green", "Find referrer": "" };
-const state = { tab: location.hash.slice(1) || "Today", data: null, roles: null, chip: "All", role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "company", shown: 150 }, pchip: "Active", queue: { q: "", source: "", city: "" }, rq: "" };
+const tabFromHash = () => { const hash = decodeURIComponent(location.hash.slice(1)); return ({ resume: "Settings", answers: "Settings" }[hash] || hash || "Roles"); };
+const state = { tab: tabFromHash(), data: null, roles: null, chip: "All", role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "newest", sort: "posted_desc", shown: 150, selected: new Set(), browserMode: "isolated" }, pchip: "Active", queue: { q: "", source: "", city: "" }, rq: "" };
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const link = (text, href) => { const a = el("a", "", text); a.href = href; if (!href.startsWith("tel:")) { a.target = "_blank"; a.rel = "noopener"; } return a; };
@@ -66,7 +105,139 @@ const view = () => document.getElementById("view");
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
   if (r.status === 401) { location.reload(); throw new Error("signed out"); }
-  return r.json();
+  const result = await r.json();
+  if (!r.ok) throw new Error(result.error || `Request failed (${r.status})`);
+  return result;
+}
+function applicationProgressText(run) {
+  const lines = run.events.map(e => `[${e.stage}] ${e.message}`);
+  if (run.error && !lines.some(line => line.includes(run.error))) lines.push(`Error: ${run.error}`);
+  if (run.summary) lines.push(...run.summary.applications.map(a => `${a.id}: ${a.status}${a.error ? " — " + a.error : ""}${a.pending?.length ? " — needs your review: " + a.pending.map(applicationPendingText).join(", ") : ""}`));
+  return lines.join("\n") || "Application queue idle";
+}
+function applicationPendingText(item) {
+  if (item === "Unlabelled required field" || item === "A required field has no readable label") return "a required field has no readable label";
+  if (/^Unrecognized field (\d+)$/.test(item)) return `form field ${item.match(/\d+/)[0]} could not be identified; inspect it manually`;
+  if (/^Could not inspect form field (\d+)$/.test(item)) return `form field ${item.match(/\d+/)[0]} could not be inspected; inspect it manually`;
+  if (item === "Confirm the tailored PDF is attached") return "confirm the tailored resume PDF is attached";
+  if (item === "Complete required fields on this step") return "complete one or more required fields on this step";
+  if (item === "Check the next application step") return "check the next step; it could not be opened automatically";
+  if (item === "More than five application steps") return "continue manually; more than five steps were found";
+  return item;
+}
+function watchApplicationProgress(output, tab, onUpdate) {
+  const poll = async () => {
+    if (state.tab !== tab || !output.isConnected) return;
+    try {
+      const run = await api("/api/application-progress");
+      output.textContent = applicationProgressText(run);
+      if (onUpdate && run.status !== "idle") await onUpdate(run);
+    } catch (e) { output.textContent = e.message; }
+    setTimeout(poll, 1500);
+  };
+  poll();
+}
+function renderApplicationActivity() {
+  if (!window.LOCAL_MODE) { view().append(el("p", "muted", "Application activity is available in the local dashboard.")); return; }
+  const root = el("div", "application-layout"), left = el("div", "application-main"), side = el("aside", "card codex-panel"), activityList = el("div", "activity-list"); view().append(root);
+  root.append(left, side);
+  const heading = el("div", "row"), resumeQueue = el("button", "", "Resume queued jobs"), openPlayground = el("button", "", "Whole playground"); heading.style.justifyContent = "space-between"; heading.append(el("h2", "", "Chrome application queue"), resumeQueue, openPlayground); left.append(heading);
+  resumeQueue.onclick = async () => { resumeQueue.disabled = true; try { const result = await api("/api/application-queue/start", {}); say(result.message); } catch (error) { say(error.message); } };
+  const playground = el("dialog", "playground"), pgHead = el("div", "row"), pgTitle = el("div", "company", "Whole playground"), pgClose = el("button", "", "Close"), pgServices = el("div", "playground-grid"), pgChanges = el("div", "activity-list"); pgHead.style.justifyContent = "space-between"; pgHead.append(pgTitle, pgClose); playground.append(pgHead, el("p", "muted", "Live view of local workers, browser sessions, PDF generation, and database writes."), pgServices, el("h2", "", "Recent database changes"), pgChanges); view().append(playground);
+  openPlayground.onclick = () => playground.showModal(); pgClose.onclick = () => playground.close();
+  const activityHeading = el("div", "row"), copyActivity = el("button", "", "Copy all activity"); activityHeading.style.justifyContent = "space-between"; activityHeading.append(el("div", "company", "Codex and resume activity"), copyActivity);
+  side.append(activityHeading, el("p", "muted", "Live tailoring steps and evidence checks. Coverage is the share of tracked job requirements found in the PDF; it is a phrase check, not a measure of your overall fit. Unsupported means no evidence was found in your resume or answer bank, so the claim is left out."), link("Download persistent diagnostics", "/api/resume-diagnostics"), activityList);
+  const summary = el("div", "card"), grid = el("div", "activity-grid"), queue = el("section", "card"), files = el("section", "card"), records = el("section", "card"), history = el("section", "card"), log = el("details", "card");
+  const logTitle = el("summary", "company", "Operation log"), logBody = el("pre"), copyAll = el("button", "", "Copy all logs"); log.append(logTitle, copyAll, logBody);
+  const copyLog = async (content, button) => { try { await navigator.clipboard.writeText(content); const label = button.textContent; button.textContent = "Copied"; setTimeout(() => button.textContent = label, 1400); } catch (error) { say("Could not copy: " + error.message); } };
+  copyAll.onclick = () => copyLog(logBody.textContent, copyAll);
+  grid.append(queue, files, records, history); left.append(summary, grid, log);
+  const draw = async () => {
+    if (state.tab !== "Application activity" || !root.isConnected) return;
+    try {
+      const data = await api("/api/application-activity"), run = data.run;
+      const playgroundData = await api("/api/playground");
+      const pending = run.items.filter(item => item.status === "queued" || item.status === "working");
+      const finished = run.items.filter(item => item.status === "completed" || item.status === "done" || item.status === "stopped");
+      const active = pending.filter(item => item.status === "working").length, waiting = pending.length - active;
+      summary.replaceChildren(el("div", "company", `${run.status === "running" ? "Processing" : run.status === "error" ? "Stopped" : run.status === "done" ? "Finished" : "Ready"} · ${active} active · ${waiting} waiting · ${finished.length} finished`), el("div", "muted", run.error || "Jobs are saved in SQLite and stay queued if the app restarts. Up to three run at once by default; the current stage appears beside each active job."));
+      resumeQueue.disabled = run.status === "running" || waiting === 0;
+      resumeQueue.textContent = waiting ? `Resume queued jobs (${waiting})` : "Resume queued jobs";
+      queue.replaceChildren(el("div", "company", "Selected jobs in queue"));
+      const qlist = el("div", "activity-list"); queue.append(qlist);
+      if (!pending.length) qlist.append(el("p", "muted", "No jobs waiting or processing."));
+      for (const item of pending) { const card = el("div", "activity-item " + item.status); card.append(el("div", "company", item.company), el("div", "", item.title), tag(item.status === "working" ? "Processing" : "Waiting", item.status === "working" ? "blue" : ""), el("span", "muted", item.detail ? " " + item.detail : "")); qlist.append(card); }
+      files.replaceChildren(el("div", "company", "Local resume folder"), el("code", "activity-path", data.resume_folder));
+      const flist = el("div", "activity-list"); files.append(flist);
+      if (!data.files.length) flist.append(el("p", "muted", "No generated PDFs saved yet."));
+      for (const file of data.files) { const card = el("div", "activity-item saved"), open = link("Open PDF", "/api/local-resume?name=" + encodeURIComponent(file.name)); card.append(el("div", "", file.name), el("div", "muted", `${Math.ceil(file.bytes / 1024)} KB`), open); flist.append(card); }
+      records.replaceChildren(el("div", "company", data.database + " · saved application records"), el("code", "activity-path", data.database_path));
+      const rlist = el("div", "activity-list"); records.append(rlist);
+      if (!data.attempts.length) rlist.append(el("p", "muted", "No application records saved yet."));
+      for (const row of data.attempts) {
+        const status = row.status === "error" && /^Reference resume supports only \d+%/.test(row.error || "") ? "resume gap" : row.status;
+        const card = el("div", "activity-item " + (["error", "resume gap"].includes(status) ? "error" : row.applied ? "saved" : ""));
+        card.append(el("div", "company", `${row.company} · ${row.title}`), tag(row.applied ? "Applied" : status || "Saved", row.applied ? "green" : ["error", "resume gap"].includes(status) ? "red" : "blue"));
+        if (row.baseline_percent != null && row.achievable_percent != null) card.append(el("div", "muted", `Tracked requirements found in PDF: ${row.match_percent}%. ${row.baseline_percent}% were already in the resume; up to ${row.achievable_percent}% had evidence available in the resume or answer bank.`));
+        else if (row.match_percent != null) card.append(el("div", "muted", `${row.match_percent}% of tracked job requirements were found in the PDF (phrase check; not an overall fit score).`));
+        if (row.resume_version_id) card.append(el("div", "muted", "Resume version: " + row.resume_version_id));
+        if (row.resume_path) card.append(el("code", "activity-path", row.resume_path));
+        if (row.pending?.length) card.append(el("div", "muted", "Needs your review on the application page: " + row.pending.map(applicationPendingText).join(", ")));
+        if (/^https?:\/\//i.test(row.url || "")) card.append(link("Application page", row.url));
+        if (row.error) card.append(el("div", "muted", row.error));
+        if (row.unsupported_requirements?.length) card.append(el("div", "muted", "Not supported by the materials provided (left out to avoid inventing experience): " + row.unsupported_requirements.join(", ")));
+        if (row.supported_missing?.length) { const evidence = el("details"), items = el("ul", "muted"); evidence.append(el("summary", "", "Supported by your answer bank; evidence available to add")); for (const item of row.supported_missing) items.append(el("li", "", `${item.requirement}: ${item.evidence}`)); evidence.append(items); card.append(evidence); }
+        if (row.unresolved_supported?.length) card.append(el("div", "muted", "Evidence is available, but these requirements are still not stated in the PDF: " + row.unresolved_supported.join(", ")));
+        if (row.pdf_lost_requirements?.length) card.append(el("div", "muted", "These requirements appear in the resume source but could not be found in the generated PDF text. Check the PDF: " + row.pdf_lost_requirements.join(", ")));
+        if (row.missing_requirements?.length && row.achievable_percent == null) card.append(el("div", "muted", "Requirements not found in the generated PDF: " + row.missing_requirements.join(", ")));
+        if (row.requirements?.length) { const checks = el("details"), missing = new Set(row.missing_requirements || []), items = el("ul", "muted"); checks.append(el("summary", "", `Tracked job requirements (${row.requirements.length})`)); for (const requirement of row.requirements) items.append(el("li", "", `${missing.has(requirement) ? "Not found in PDF" : "Found in PDF"}: ${requirement}`)); checks.append(items); card.append(checks); }
+        rlist.append(card);
+      }
+      history.replaceChildren(el("div", "company", `Completed application history · ${data.history_total || 0} saved`), link("Download full history JSON", "/api/application-history"));
+      const hlist = el("div", "activity-list"); history.append(hlist);
+      if (!data.history?.length) hlist.append(el("p", "muted", "Completed queue jobs will be archived here with their timestamps, resume version, result, and form fields filled."));
+      for (const item of data.history || []) {
+        const card = el("div", "activity-item saved"), status = item.application_status || "completed";
+        card.append(el("div", "company", `${item.company} · ${item.title}`), tag(status, status === "submitted" || status === "applied" ? "green" : status === "error" ? "red" : "blue"));
+        const dates = [["Job posted", item.role_posted_at], ["First seen", item.role_first_seen_at], ["Queued", item.enqueued_at], ["Started", item.started_at], ["Attempt recorded", item.attempt_recorded_at], ["Submit clicked", item.submit_clicked_at], ["Applied", item.applied_at || item.submitted_at], ["Completed", item.completed_at]];
+        for (const [label, value] of dates) if (value) card.append(el("div", "muted", `${label}: ${new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`));
+        if (item.resume_filename || item.resume_version_id) card.append(el("div", "muted", `Resume: ${item.resume_filename || "saved version"}${item.resume_version_id ? " · " + item.resume_version_id : ""}`));
+        if (item.resume_version_id) { const download = el("button", "", "Download this resume"); download.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(item.resume_version_id)); const raw = atob(saved.pdf_base64 || saved.file_base64); const bytes = Uint8Array.from(raw, c => c.charCodeAt(0)); const blob = new Blob([bytes], { type: "application/pdf" }); const url = URL.createObjectURL(blob), anchor = document.createElement("a"); anchor.href = url; anchor.download = item.resume_filename || "resume.pdf"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (error) { say("Could not download the resume: " + error.message); } }; card.append(download); }
+        if (item.resume_sha256) card.append(el("code", "activity-path", "SHA-256 " + item.resume_sha256));
+        if (item.resume_path) card.append(el("code", "activity-path", item.resume_path));
+        if (item.resume_match_percent != null) card.append(el("div", "muted", `Resume coverage: ${item.resume_match_percent}%`));
+        if (item.browser_mode) card.append(el("div", "muted", `Browser: ${item.browser_mode}`));
+        if (item.url) card.append(link("Job page", item.url));
+        if (item.filled_fields?.length) {
+          const detail = el("details"), list = el("ul", "muted");
+          detail.append(el("summary", "", `Form details filled (${item.filled_fields.length})`));
+          for (const field of item.filled_fields) list.append(el("li", "", `${field.label} (${field.type}): ${field.value}`));
+          detail.append(list); card.append(detail);
+        }
+        if (item.pending?.length) card.append(el("div", "muted", "Needs review: " + item.pending.join(", ")));
+        if (item.error) card.append(el("div", "muted", item.error));
+        hlist.append(card);
+      }
+      activityList.replaceChildren();
+      const recent = (run.activity || []).slice(-40).reverse();
+      if (!recent.length) activityList.append(el("p", "muted", "Start a new queue to see live Codex steps here."));
+      for (const event of recent) { const role = run.items.find(item => item.id === event.id), entry = el("div", "codex-entry"), time = new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); entry.append(el("div", "muted", `${time} · ${role?.company || event.id}`), el("div", "", event.message)); activityList.append(entry); }
+      const allActivityText = (run.activity || []).slice().reverse().map(event => { const role = run.items.find(item => item.id === event.id), time = new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); return `${time} · ${role?.company || event.id}\n${event.message}`; }).join("\n\n");
+      copyActivity.onclick = () => copyLog(allActivityText || "No agent activity yet.", copyActivity);
+      const operationText = applicationProgressText(run);
+      const activityText = recent.slice().reverse().map(event => { const role = run.items.find(item => item.id === event.id), time = new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); return `${time} · ${role?.company || event.id}: ${event.message}`; }).join("\n");
+      logBody.textContent = operationText;
+      copyAll.onclick = () => copyLog(`Operation log\n${operationText}\n\nAgent activity\n${activityText || "No agent activity yet."}`, copyAll);
+      pgServices.replaceChildren();
+      for (const service of playgroundData.services) { const card = el("div", "activity-item " + (service.status === "running" || service.status === "ready" ? "working" : "")); card.append(el("div", "company", service.name), tag(service.status, service.status === "running" || service.status === "ready" ? "green" : service.status === "stopped" ? "" : "amber"), el("div", "muted", service.detail)); pgServices.append(card); }
+      pgChanges.replaceChildren();
+      const changes = playgroundData.database_changes || [];
+      if (!changes.length) pgChanges.append(el("p", "muted", "No writes recorded in this local dashboard session yet."));
+      for (const change of changes.slice().reverse()) { const time = new Date(change.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), card = el("div", "activity-item"); card.append(el("div", "company", `${change.operation.toUpperCase()} · ${change.kind}`), el("code", "activity-path", change.id), el("div", "muted", time)); pgChanges.append(card); }
+    } catch (error) { summary.textContent = error.message; }
+    setTimeout(draw, 1500);
+  };
+  draw();
 }
 function doneButton(key, card, info) {
   const b = el("button", "", "Done");
@@ -133,7 +304,7 @@ const daysFrom = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 
 function picker(label, options, onPick) {
   const s = el("select"); const first = el("option", "", label); first.value = ""; s.append(first);
   for (const [value, text] of options) { const o = el("option", "", text); o.value = value; s.append(o); }
-  s.onchange = async () => { if (s.value) { s.disabled = true; await onPick(s.value); } };
+  s.onchange = async () => { if (s.value) { s.disabled = true; try { await onPick(s.value); } catch (e) { say(e.message); } finally { s.disabled = false; } } };
   return s;
 }
 const snoozePicker = (key, info) => picker("Snooze…", [["1", "Until tomorrow"], ["3", "3 days"], ["7", "1 week"]],
@@ -157,6 +328,13 @@ function appliedControl(roleId, applied) {
   }
   return picker("I applied…", [["referral", "Through a referral"], ["direct", "Directly"], ["recruiter", "Through a recruiter"]],
     async (via) => { await api("/api/applied", { id: roleId, via }); state.roles = null; await load(); say("Added to Pipeline"); });
+}
+function attachResumeControl(roleId) {
+  const wrap = el("span"), file = el("input"), button = el("button", "", "Attach resume used");
+  file.type = "file"; file.accept = ".pdf,.docx,.txt"; file.hidden = true;
+  button.onclick = () => file.click();
+  file.onchange = async () => { const chosen = file.files[0]; if (!chosen) return; if (chosen.size > 5000000) return say("Choose a resume under 5 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); await api("/api/resume-version/upload", { id: roleId, filename: chosen.name, content: btoa(binary) }); state.roles = null; await load(); say("Resume version attached to this role"); } catch (e) { say(e.message); } };
+  wrap.append(file, button); return wrap;
 }
 function heldSection() {
   const items = state.data.snoozed || [];
@@ -318,16 +496,26 @@ function renderRoles() {
   const fresh = el("label", "muted row"), box3 = el("input"); box3.type = "checkbox"; box3.checked = f.fresh; box3.onchange = () => { f.fresh = box3.checked; list(); }; fresh.append(box3, "New since last check");
   const hide = el("label", "muted row"), box4 = el("input"); box4.type = "checkbox"; box4.checked = f.hideApplied; box4.onchange = () => { f.hideApplied = box4.checked; list(); }; hide.append(box4, "Hide ones I applied to");
   box.append(search, pick("tier", [["", "Any tier"], ["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]), pick("city", [["", "Any city"], ["pune", "Pune"], ["beng|bang", "Bengaluru"], ["remote", "Remote"], ["hyderabad", "Hyderabad"]]),
-    pick("days", [["3", "Last 3 days"], ["7", "Last 7 days"], ["30", "Last 30 days"]]), pick("view", [["company", "Grouped by company"], ["newest", "Newest first"]]), conn, fresh, hide);
+    pick("days", [["", "Any date"], ["3", "Last 3 days"], ["7", "Last 7 days"], ["30", "Last 30 days"]]), pick("view", [["newest", "All jobs"], ["company", "Grouped by company"]]),
+    pick("sort", [["posted_desc", "Posted: newest"], ["posted_asc", "Posted: oldest"], ["searched_desc", "Searched: newest"], ["company_asc", "Company: A–Z"], ["company_desc", "Company: Z–A"], ["title_asc", "Title: A–Z"]]), conn, fresh, hide);
   const out = el("div"); view().append(box, out);
   function list() {
     out.replaceChildren();
     if (!state.roles) { out.append(el("p", "muted", "Loading roles…")); return; }
-    const since = new Date(Date.now() - f.days * 864e5).toISOString().slice(0, 10), q = f.q.toLowerCase(), city = f.city && new RegExp(f.city, "i");
-    const hits = state.roles.filter(r => (!q || (r.company + " " + r.title).toLowerCase().includes(q)) && (!f.tier || r.tier === f.tier) && (!city || city.test(r.location)) && (!r.posted || r.posted >= since) && (!f.conn || r.connection) && (!f.fresh || isNew(r.first_seen_at)) && (!f.hideApplied || !r.applied));
+    const since = f.days ? new Date(Date.now() - Number(f.days) * 864e5).toISOString().slice(0, 10) : "", q = f.q.toLowerCase(), city = f.city && new RegExp(f.city, "i");
+    const hits = state.roles.filter(r => (!q || (r.company + " " + r.title + " " + r.location).toLowerCase().includes(q)) && (!f.tier || r.tier === f.tier) && (!city || city.test(r.location)) && (!since || !r.posted || r.posted >= since) && (!f.conn || r.connection) && (!f.fresh || isNew(r.first_seen_at)) && (!f.hideApplied || !r.applied));
+    const asc = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
+    hits.sort((a, b) => ({ posted_desc: () => (b.posted || "").localeCompare(a.posted || ""), posted_asc: () => (a.posted || "").localeCompare(b.posted || ""), searched_desc: () => (b.searched_at || "").localeCompare(a.searched_at || ""), company_asc: () => asc(a.company, b.company), company_desc: () => asc(b.company, a.company), title_asc: () => asc(a.title, b.title) }[f.sort] || (() => 0))() || asc(a.company, b.company) || asc(a.title, b.title));
+    const selection = el("div", "row"), selectAll = el("button", "", "Select all matching jobs"), clear = el("button", "", "Clear selection");
+    selectAll.onclick = () => { hits.forEach(r => f.selected.add(r.id)); list(); };
+    clear.onclick = () => { f.selected.clear(); list(); };
+    selection.append(selectAll, clear, el("span", "muted", `${f.selected.size} selected`)); out.append(selection);
     const roleCard = (r, withCompany) => {
       const c = el("div", "card"), head = el("div"); if (withCompany) head.append(tag("Tier " + r.tier, r.tier === "A" ? "green" : ""), el("span", "company", r.company)); if (isNew(r.first_seen_at)) head.append(document.createTextNode(" "), tag("New", "green"));
-      c.append(head, el("div", "what", r.title), el("div", "muted", [r.location, r.posted ? "posted " + r.posted : "", r.connection ? "you know: " + r.connection : ""].filter(Boolean).join(" · ")), link("Open job", r.url)); const row = el("div", "row"); row.style.marginTop = ".5rem"; row.append(appliedControl(r.id, r.applied)); c.append(row, tailorBox(r.id));
+      c.append(head, el("div", "what", r.title), el("div", "muted", [r.location, r.posted ? "posted " + r.posted : "", r.searched_at ? "searched " + when(r.searched_at) : "", r.connection ? "you know: " + r.connection : ""].filter(Boolean).join(" · ")), link("Open job", r.url)); if (r.attempt_status) c.append(el("div", "muted", `Chrome application: ${r.attempt_status}${r.pending_questions?.length ? " · needs " + r.pending_questions.join(", ") : ""}`)); if (r.resume_version_id) { const version = el("button", "", "Download resume used"), source = el("button", "", "Download LaTeX"); version.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(r.resume_version_id)); const raw = atob(saved.pdf_base64 || saved.file_base64); const bytes = Uint8Array.from(raw, c => c.charCodeAt(0)); const blob = new Blob([bytes], { type: saved.format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : saved.format === "txt" ? "text/plain" : "application/pdf" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = saved.filename || "resume.pdf"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (e) { say(e.message); } }; source.onclick = async () => { try { const saved = await api("/api/resume-version?id=" + encodeURIComponent(r.resume_version_id)); if (!saved.latex) return say("This version was uploaded as a file."); const url = URL.createObjectURL(new Blob([saved.latex], { type: "text/x-tex" })); const a = document.createElement("a"); a.href = url; a.download = "resume.tex"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (e) { say(e.message); } }; c.append(version); if (r.resume_format === "tex") c.append(source); } const row = el("div", "row"); row.style.marginTop = ".5rem"; const select = el("input"); select.type = "checkbox"; select.checked = f.selected.has(r.id); select.onchange = () => { select.checked ? f.selected.add(r.id) : f.selected.delete(r.id); }; row.append(select, el("span", "muted", "Select to apply"), appliedControl(r.id, r.applied), attachResumeControl(r.id)); c.append(row, tailorBox(r.id));
+      if (r.attempt_error) c.append(el("div", "muted", r.attempt_error));
+      if (r.match_percent !== "" && r.match_percent != null) c.append(el("div", "muted", `${r.match_percent}% measured JD requirement coverage`));
+      if (window.LOCAL_MODE && r.attempt_status === "review" && !r.pending_questions?.length) { const submit = el("button", "", "Submit after confirmation"); submit.onclick = async () => { if (!confirm(`Submit the reviewed application for ${r.title} at ${r.company}?\n\nCheck its open Chrome tab before continuing.`)) return; submit.disabled = true; try { const result = await api("/api/application/submit", { id: r.id, confirmed: true }); say(result.message); state.roles = (await api("/api/roles")).roles; list(); } catch (e) { say(e.message); submit.disabled = false; } }; c.append(submit); }
       return c;
     };
     if (f.view === "newest") {
@@ -349,8 +537,54 @@ function renderRoles() {
       out.append(box);
     }
   }
-  list();
+  const batch = el("div", "card"), row = el("div", "row"), apply = el("button", "primary", "Start Chrome application queue"), note = el("p", "muted", "Select roles above, paste job links below, or use both. The persistent queue accepts up to 1,000 jobs at a time."), links = el("textarea"), automatic = el("input"), autoLabel = el("label", "row"), regenerate = el("input"), regenerateLabel = el("label", "row"), browserMode = el("select"), browserLabel = el("label", "row");
+  links.placeholder = "https://company.example/careers/job-123"; links.style.cssText = "width:100%;min-height:5rem"; automatic.type = regenerate.type = "checkbox"; autoLabel.append(automatic, "Submit complete applications automatically"); regenerateLabel.append(regenerate, "Regenerate tailored resumes");
+  for (const [value, label] of [["isolated", "Isolated Chrome"], ["personal", "My signed-in Chrome"]]) { const option = el("option", "", label); option.value = value; browserMode.append(option); }
+  browserMode.value = f.browserMode; browserMode.onchange = () => { f.browserMode = browserMode.value; };
+  browserLabel.append("Browser: ", browserMode);
+  apply.onclick = async () => { const ids = [...f.selected], urls = links.value.split(/\s+/).filter(Boolean); if (!ids.length && !urls.length) { say("Select a role or paste a job link."); return; } try { const r = await api("/api/apply", { ids, links: urls, auto_submit: automatic.checked, regenerate_resumes: regenerate.checked, browser_mode: browserMode.value }); say(r.message || "Application queue started"); state.roles = null; location.hash = "Application activity"; } catch (e) { say(e.message); } };
+  row.append(apply, autoLabel, regenerateLabel, browserLabel); batch.append(note, links, row, el("p", "muted", "The queue processes up to the number of jobs set in Settings (3 by default). Each job gets a tailored PDF generated locally, followed by a coverage check."), el("p", "muted", "My signed-in Chrome uses your current tabs and sign-ins; enable Remote Debugging in Chrome first. Isolated Chrome keeps separate sign-ins in its own profile."), el("p", "muted", "Automatic mode stops at missing answers, unclear submit controls, and unverified receipts. Check those open Chrome tabs."));
+  let progress = null;
+  if (window.LOCAL_MODE) { progress = el("pre", "", "Application queue idle"); batch.append(el("h3", "", "Queue progress"), progress); }
+  view().insertBefore(batch, out); if (progress) watchApplicationProgress(progress, "Roles", async () => { state.roles = (await api("/api/roles")).roles; if (state.tab === "Roles") list(); }); list();
   if (!state.roles) api("/api/roles").then(d => { state.roles = d.roles; if (state.tab === "Roles") list(); });
+}
+
+async function renderCompanies() {
+  const v = view(), form = el("div", "card row"), name = el("input"), tier = el("select"), url = el("input"), add = el("button", "primary", "Add company"), file = el("input"), upload = el("button", "", "Import spreadsheet"), search = el("input"), rows = el("div");
+  name.placeholder = "Company name"; url.placeholder = "Careers URL (optional)"; search.placeholder = "Filter companies by name"; search.type = "search"; file.type = "file"; file.accept = ".xlsx,.csv";
+  for (const t of ["A", "B", "C"]) { const o = el("option", "", "Tier " + t); o.value = t; tier.append(o); } tier.value = "B";
+  add.onclick = async () => { try { await api("/api/company", { name: name.value, tier: tier.value, careers_url: url.value, active: true }); name.value = ""; url.value = ""; refresh(); } catch (e) { say(e.message); } };
+  upload.onclick = async () => { const chosen = file.files[0]; if (!chosen) return say("Choose a .xlsx or .csv file."); if (chosen.size > 2000000) return say("The spreadsheet must be under 2 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); const result = await api("/api/companies/import", { filename: chosen.name, content: btoa(binary) }); say(`Imported ${result.changed} companies`); refresh(); } catch (e) { say(e.message); } };
+  form.append(name, tier, url, add); v.append(form, el("p", "muted", "Upload a sheet with Company Name, Tier, and optional Careers URL columns.")); const importRow = el("div", "row"); importRow.append(file, upload); v.append(importRow, search, rows);
+  async function refresh() { const data = await api("/api/companies"); rows.replaceChildren(); const matches = data.companies.filter(c => c.name.toLowerCase().includes(search.value.toLowerCase())); rows.append(el("p", "muted", `${data.companies.filter(c => c.active).length} active · ${data.companies.filter(c => !c.active).length} inactive`)); for (const c of matches) { const card = el("div", "card top"), info = el("div"), toggle = el("button", "", c.active ? "Pause search" : "Resume search"); info.append(el("div", "company", c.name), el("div", "muted", `Tier ${c.tier} · ${c.active ? "Actively searched" : "Inactive"} · ${c.readable ? "Feed found" : "Feed pending"}${c.last_read_on ? " · last searched " + c.last_read_on : ""}`)); if (c.careers_url) info.append(link("Careers", c.careers_url)); toggle.onclick = async () => { await api("/api/company/active", { key: c.key, active: !c.active }); refresh(); }; card.append(info, toggle); rows.append(card); } }
+  search.oninput = refresh; refresh().catch(e => say(e.message));
+}
+
+async function renderSettings() {
+  const v = view(), answer = el("input"), answerFile = el("input"), answerUpload = el("button", "", "Upload answers"), answerStatus = el("p", "muted"), resumeUrl = el("input"), save = el("button", "primary", "Save settings"), file = el("input"), upload = el("button", "", "Upload resume"), status = el("p", "muted", "Loading settings…");
+  let submitToggle = null, isolatedEmail = null, concurrentJobs = null;
+  const details = {}, detailsBox = el("div", "card grid"); for (const [key, label] of [["name", "Full name"], ["email", "Email"], ["phone", "Phone"], ["linkedin_url", "LinkedIn URL"], ["portfolio_url", "Portfolio URL"], ["github_url", "GitHub URL"]]) { const input = el("input"); input.placeholder = label; details[key] = input; detailsBox.append(input); }
+  answer.type = resumeUrl.type = "url"; answer.placeholder = "https://docs.google.com/document/d/…"; resumeUrl.placeholder = "https://drive.google.com/file/d/…";
+  file.type = answerFile.type = "file"; file.accept = answerFile.accept = ".pdf,.docx,.txt";
+  const a = el("div", "card settings-card"), r = el("div", "card settings-card"), row = el("div", "row"), saveAnswer = el("button", "primary", "Save answer bank link"), saveResume = el("button", "primary", "Save resume link");
+  a.id = "answers"; r.id = "resume";
+  const answerLabel = el("label", "field", "Answer bank Google Doc link"), resumeLabel = el("label", "field", "Resume Google Drive link");
+  answerLabel.append(answer); resumeLabel.append(resumeUrl);
+  const answerRow = el("div", "row"); answerRow.append(answerFile, answerUpload); a.append(el("div", "company", "Answer bank"), answerLabel, saveAnswer, el("p", "muted", "Use a Google Doc link or upload an exported PDF, DOCX or TXT answer file."), answerRow, answerStatus); r.append(el("div", "company", "Resume"), resumeLabel, saveResume, el("p", "muted", "Upload a PDF, DOCX or TXT resume. Tailored PDFs are generated locally without starting Docker or Overleaf.")); row.append(file, upload); r.append(row); v.append(a, r, el("h2", "", "Contact and profile"), detailsBox, save, status);
+  if (window.LOCAL_MODE) { const progress = el("pre", "", "Application queue idle"); v.append(el("h2", "", "Chrome application queue"), progress); watchApplicationProgress(progress, "Settings"); }
+  if (window.LOCAL_MODE) { const card = el("div", "card"), label = el("label", "field", "Jobs processed at once"), input = el("input"), hint = el("p", "muted", "Choose 1 to 10 (3 by default). Jobs are taken from the persistent SQLite queue in order."); concurrentJobs = input; input.type = "number"; input.min = "1"; input.max = "10"; input.step = "1"; input.value = "3"; label.append(input); card.append(el("div", "company", "Application queue concurrency"), label, hint); v.insertBefore(card, a); input.onchange = async () => { const count = Number(input.value); if (!Number.isInteger(count) || count < 1 || count > 10) { input.value = String(input.dataset.saved || 3); return say("Choose 1 to 10 concurrent jobs."); } try { await api("/api/application-settings", { max_concurrent_jobs: count }); input.dataset.saved = String(count); say(`Queue limit saved: ${count} jobs at once`); } catch (e) { input.value = String(input.dataset.saved || 3); say(e.message); } }; }
+  
+  if (window.LOCAL_MODE) { const card = el("div", "card"), label = el("label", "row"), toggle = el("input"); toggle.type = "checkbox"; submitToggle = toggle; label.append(toggle, "Allow submission after I confirm each prepared role"); card.append(el("div", "company", "Application submission"), label, el("p", "muted", "Review the open Chrome tab first. Only a single, clearly labelled final Submit control can be clicked.")); v.insertBefore(card, a); toggle.onchange = async () => { try { await api("/api/application-settings", { allow_confirmed_submit: toggle.checked }); say(toggle.checked ? "Confirmed submission enabled" : "Confirmed submission disabled"); } catch (e) { toggle.checked = !toggle.checked; say(e.message); } }; }
+  if (window.LOCAL_MODE) { const google = el("div", "card"), client = el("input"), clientUpload = el("button", "", "Upload OAuth client"), connect = el("button", "primary", "Connect Google Drive"), connection = el("span", "muted"); client.type = "file"; client.accept = ".json"; const controls = el("div", "row"); controls.append(client, clientUpload, connect, connection); google.append(el("div", "company", "Google Drive connection"), el("p", "muted", "Upload a Google Desktop OAuth client JSON, then connect once. The local application queue requests read-only Docs and Drive access; it does not request Gmail access."), controls); v.insertBefore(google, a); clientUpload.onclick = async () => { const chosen = client.files[0]; if (!chosen) return say("Choose a Google OAuth client JSON file."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); await api("/api/google/client", { content: btoa(binary) }); say("OAuth client saved"); } catch (e) { say(e.message); } }; connect.onclick = async () => { try { await api("/api/google/connect", {}); say("Finish Google sign-in in the opened browser tab."); } catch (e) { say(e.message); } }; const update = async () => { if (state.tab !== "Settings") return; try { const s = await api("/api/google/status"); connection.textContent = s.status === "error" ? s.error : s.status === "running" ? "Waiting for Google sign-in…" : s.connected ? "Connected" : s.has_client ? "Client saved; connect next" : "Not connected"; } catch (e) { connection.textContent = e.message; } setTimeout(update, 2000); }; update(); }
+  if (window.LOCAL_MODE) { const card = el("div", "card"), input = el("input"), open = el("button", "", "Open isolated Chrome for Google sign-in"), label = el("label", "field", "Google account for isolated Chrome"); isolatedEmail = input; input.type = "email"; input.placeholder = "name@gmail.com"; label.append(input); card.append(el("div", "company", "Isolated Chrome"), el("p", "muted", "This profile keeps its own company and Google sign-ins. Sign in once in the Chrome window it opens."), label, open); v.insertBefore(card, a); open.onclick = async () => { try { await api("/api/application-settings", { isolated_google_email: input.value }); const result = await api("/api/chrome/isolated/open", {}); say(result.message); } catch (e) { say(e.message); } }; }
+  const settings = await api("/api/application-settings"); answer.value = settings.answer_doc_url; answerStatus.textContent = settings.answer_file_name ? `Uploaded: ${settings.answer_file_name}` : "No answer file uploaded."; resumeUrl.value = settings.resume_url; if (submitToggle) submitToggle.checked = settings.allow_confirmed_submit === true; if (isolatedEmail) isolatedEmail.value = settings.isolated_google_email || ""; if (concurrentJobs) { concurrentJobs.value = String(settings.max_concurrent_jobs || 3); concurrentJobs.dataset.saved = concurrentJobs.value; } for (const key in details) details[key].value = settings[key] || ""; status.textContent = settings.resume_name ? `Uploaded: ${settings.resume_name}` : settings.resume_has_text ? "Resume text is stored; tailored PDFs are generated locally." : "No resume uploaded yet.";
+  const target = location.hash.slice(1); if (target === "resume" || target === "answers") { const input = target === "resume" ? resumeUrl : answer; input.focus({ preventScroll: true }); document.getElementById(target).scrollIntoView({ block: "start" }); }
+  saveAnswer.onclick = async () => { try { await api("/api/application-settings", { answer_doc_url: answer.value }); say("Answer bank link saved"); } catch (e) { say(e.message); } };
+  saveResume.onclick = async () => { try { await api("/api/application-settings", { resume_url: resumeUrl.value }); say("Resume link saved"); } catch (e) { say(e.message); } };
+  save.onclick = async () => { try { await api("/api/application-settings", { answer_doc_url: answer.value, resume_url: resumeUrl.value, ...Object.fromEntries(Object.entries(details).map(([key, input]) => [key, input.value])) }); say("Settings saved"); } catch (e) { say(e.message); } };
+  upload.onclick = async () => { const chosen = file.files[0]; if (!chosen) return say("Choose a resume file."); if (chosen.size > 5000000) return say("The resume must be under 5 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); const result = await api("/api/resume/upload", { filename: chosen.name, content: btoa(binary) }); resumeUrl.value = ""; status.textContent = `Uploaded: ${result.filename}`; say("Resume saved"); } catch (e) { say(e.message); } };
+  answerUpload.onclick = async () => { const chosen = answerFile.files[0]; if (!chosen) return say("Choose an answer file."); if (chosen.size > 5000000) return say("The answer file must be under 5 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); const result = await api("/api/answers/upload", { filename: chosen.name, content: btoa(binary) }); answer.value = ""; answerStatus.textContent = `Uploaded: ${result.filename}`; say("Answers saved"); } catch (e) { say(e.message); } };
 }
 
 const ASK_STATUS = ["asked", "accepted", "referred", "no reply", "declined"];
@@ -477,34 +711,77 @@ function callCard(c, describe) {
 }
 
 function render() {
-  const d = state.data, counts = d ? { Today: d.actions.length, Pipeline: d.pipeline.length, Queue: d.queue.length, Referrals: (d.asks || []).filter(a => a.status === "asked" || a.status === "accepted").length, Recruiters: d.recruiters.length } : {};
+  const d = state.data;
   const nav = document.getElementById("nav"); nav.replaceChildren();
   for (const t of TABS) {
-    const b = el("button", state.tab === t ? "on" : "", t); if (counts[t] != null) b.append(el("span", "n", counts[t]));
-    b.onclick = () => { state.tab = t; location.hash = t; render(); }; nav.append(b);
+    const b = el("button", state.tab === t ? "on" : "", t);
+    b.onclick = () => { if (state.tab === t) render(); else location.hash = t; }; nav.append(b);
   }
   view().replaceChildren();
   if (!d) { view().append(el("p", "muted", "Loading…")); return; }
   const s = d.status || {};
-  document.getElementById("date").textContent = `Mail checked ${when(s.mail_checked_at)} · career sites checked ${when(s.roles_checked_at)}`;
-  ({ Today: renderToday, Pipeline: renderPipeline, Queue: renderQueue, Roles: renderRoles, Referrals: renderReferrals, Recruiters: renderRecruiters, Calls: renderCalls, Coverage: renderCoverage }[state.tab] || renderToday)(d);
+  document.getElementById("date").textContent = `Company websites last checked ${when(s.roles_checked_at)}`;
+  ({ Roles: renderRoles, "Application activity": renderApplicationActivity, Companies: renderCompanies, Settings: renderSettings }[state.tab] || renderRoles)(d);
 }
 async function load() { state.data = await api("/api/data"); say(""); render(); }
 
-async function startRun(what, label) {
-  const before = (await api("/api/status")).roles_checked_at || "";
-  await api("/api/run", { what }); say(label + " started…");
-  for (let tries = 0; tries < 36; tries++) {  // up to six minutes
-    await new Promise(r => setTimeout(r, 10000));
-    const now = (await api("/api/status")).roles_checked_at || "";
-    if (now !== before) { state.roles = null; await load(); say(label + " finished"); return; }
-    say(`${label} running… ${(tries + 1) * 10}s`);
+let lastRunSeq = 0;
+function showRunEvent(event, hydrate = false) {
+  if (event.seq <= lastRunSeq) return;
+  lastRunSeq = event.seq;
+  const log = document.getElementById("run-log");
+  if (event.stage === "start") {
+    log.textContent = "";
+    document.querySelectorAll("#run-steps li").forEach(step => { step.className = ""; });
   }
-  say(label + " is taking longer than usual. Reload the page in a few minutes.");
+  if (log.textContent.startsWith("No refresh")) log.textContent = "";
+  const time = new Date(event.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  log.textContent += `${time} [${event.stage}] ${event.message}\n`;
+  log.scrollTop = log.scrollHeight;
+  const steps = [...document.querySelectorAll("#run-steps li")];
+    const at = { discover: 0, feeds: 1, save: 2, done: 3 }[event.stage];
+  if (at != null) steps.forEach((step, index) => { step.className = index < at ? "done" : index === at ? "active" : ""; });
+  if (event.stage === "error") steps.find(step => step.className === "active")?.classList.add("error");
+  if (event.stage === "done" || event.stage === "error") {
+    document.getElementById("run-state").textContent = event.stage === "done" ? "Finished" : "Failed";
+    if (!hydrate) { state.roles = null; load().catch(e => say(e.message)); }
+  } else if (event.stage !== "tailor") {
+    document.getElementById("run-state").textContent = "Running";
+  }
 }
-document.getElementById("refresh").onclick = () => startRun("all", "Full refresh");
+async function initLocalProgress() {
+  document.getElementById("run-panel").hidden = false;
+  const snapshot = await api("/api/local-progress");
+  snapshot.events.forEach(event => showRunEvent(event, true));
+  if (!snapshot.events.length) document.getElementById("run-state").textContent = "Ready";
+  const stream = new EventSource(`/api/local-events?after=${lastRunSeq}`);
+  stream.onmessage = message => showRunEvent(JSON.parse(message.data));
+}
+
+async function startRun(what, label) {
+  try {
+    if (window.LOCAL_MODE) {
+      await api("/api/run", { what });
+      say("Career sites refresh started. Follow its steps above.");
+      return;
+    }
+    const before = (await api("/api/status")).roles_checked_at || "";
+    await api("/api/run", { what }); say(label + " started…");
+    for (let tries = 0; tries < 36; tries++) {  // up to six minutes
+      await new Promise(r => setTimeout(r, 10000));
+      const now = (await api("/api/status")).roles_checked_at || "";
+      if (now !== before) { state.roles = null; await load(); say(label + " finished"); return; }
+      say(`${label} running… ${(tries + 1) * 10}s`);
+    }
+    say(label + " is taking longer than usual. Reload the page in a few minutes.");
+  } catch (e) {
+    say(e.message);
+  }
+}
 document.getElementById("check-roles").onclick = () => startRun("roles", "Career sites check");
-if (!TABS.includes(state.tab)) state.tab = "Today";
+if (!TABS.includes(state.tab)) state.tab = "Roles";
+window.addEventListener("hashchange", () => { state.tab = tabFromHash(); if (!TABS.includes(state.tab)) state.tab = "Roles"; render(); });
+if (window.LOCAL_MODE) initLocalProgress().catch(e => say(e.message));
 render(); load().catch(e => say(e.message));
 </script>
 </html>

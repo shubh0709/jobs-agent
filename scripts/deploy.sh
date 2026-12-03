@@ -25,7 +25,9 @@ echo "Package size: $(du -sh build/package | cut -f1)"
 # The dashboard needs only the store module and its page; boto3 comes with the runtime.
 mkdir -p build/dashboard/agent
 cp dashboard_function.py dashboard.html templates.toml build/dashboard/
-cp agent/__init__.py agent/store.py agent/calls.py agent/marks.py agent/asks.py build/dashboard/agent/
+cp agent/__init__.py agent/store.py agent/calls.py agent/marks.py agent/asks.py agent/company_import.py agent/company_keys.py agent/latex_reference.py agent/resume_files.py agent/resume_versions.py build/dashboard/agent/
+uv pip install -q 'pypdf>=5.0.0' --target build/dashboard \
+  --python-platform aarch64-manylinux_2_28 --python-version 3.12 --only-binary=:all:
 
 aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null || {
   echo "Creating deployment bucket $BUCKET"

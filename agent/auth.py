@@ -19,6 +19,12 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+]
+DOCUMENT_SCOPES = [
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
 ]
 
 
@@ -26,7 +32,7 @@ class SignInExpiredError(RuntimeError):
     """Google rejected the stored refresh token (expired, revoked, or the password changed)."""
 
 
-def credentials_from_env(env: Mapping[str, str]) -> Credentials:
+def credentials_from_env(env: Mapping[str, str], scopes: list[str] | None = None) -> Credentials:
     raw = env.get("GOOGLE_TOKEN_JSON")
     if not raw:
         raise ValueError("Missing setting: GOOGLE_TOKEN_JSON")
@@ -37,14 +43,14 @@ def credentials_from_env(env: Mapping[str, str]) -> Credentials:
     if not isinstance(info, dict) or not info.get("refresh_token"):
         raise ValueError("GOOGLE_TOKEN_JSON has no refresh token: sign in again")
     try:
-        return Credentials.from_authorized_user_info(info, SCOPES)
+        return Credentials.from_authorized_user_info(info, SCOPES if scopes is None else scopes)
     except ValueError:
         raise ValueError("GOOGLE_TOKEN_JSON is missing required fields") from None
 
 
-def refreshed_credentials(env: Mapping[str, str]) -> Credentials:
+def refreshed_credentials(env: Mapping[str, str], scopes: list[str] | None = None) -> Credentials:
     """Credentials with a fresh access token, ready to hand to the Google API clients."""
-    creds = credentials_from_env(env)
+    creds = credentials_from_env(env, scopes)
     try:
         creds.refresh(Request())
     except RefreshError:

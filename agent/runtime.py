@@ -1,7 +1,7 @@
 """Build the real dependencies of the daily run from settings. Used by the scripts and Lambda."""
 
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,7 +10,8 @@ import httpx
 from googleapiclient.discovery import build
 
 from agent.auth import refreshed_credentials
-from agent.careers import companies_from_file
+from agent.careers import companies_from_file, discover_companies, managed_companies
+from agent.codex_cli import CodexModel
 from agent.extract import build_extractor
 from agent.gmail_client import GmailClient
 from agent.job import run_daily
@@ -76,6 +77,7 @@ def suggest_tweaks(
     store=None,
     http=None,
     tailor=None,
+    progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Resume suggestions for one stored role. Saved after the first time, so asking again for
     the same role costs nothing. `description` lets the owner paste the text when the job's own
@@ -83,6 +85,8 @@ def suggest_tweaks(
     store = store or open_store(env)
     saved = store.get("tailor", role_id)
     if saved and not description:
+        if progress:
+            progress("tailor", "Using saved resume suggestions for this role")
         return {
             "ok": True,
             **{k: v for k, v in saved.items() if k not in ("kind", "id")},
@@ -96,6 +100,8 @@ def suggest_tweaks(
             "error": "No resume is stored yet: run scripts/push_resume.py.",
         }
     if not description:
+        if progress:
+            progress("tailor", "Reading the job description")
         if http is None:
             with httpx.Client(
                 follow_redirects=True, timeout=20, headers=HEADERS
@@ -109,11 +115,17 @@ def suggest_tweaks(
             "needs_description": True,
             "error": "The job description could not be read. Paste it below and try again.",
         }
-    tailor = tailor or build_tailor(build_llm(env))
+    if tailor is None:
+        local = env.get("STORE_BACKEND", "").strip().lower() in ("sqlite", "postgres")
+        tailor = build_tailor(CodexModel() if local else build_llm(env))
+    if progress:
+        progress("tailor", "Comparing the job description with the stored resume")
     result = suggest(
         tailor, resume["text"], role["title"], role["company"], description[:MAX_CHARS]
     )
     store.put("tailor", role_id, result)
+    if progress:
+        progress("tailor", "Saved resume suggestions")
     return {"ok": True, **result}
 
 
@@ -131,6 +143,43 @@ def run_roles(env: Mapping[str, str], now: datetime | None = None) -> dict[str, 
             now=now or datetime.now(UTC),
             profile=profile_from(env),
             templates=load_templates(ROOT / "templates.toml"),
+        )
+
+
+class LocalSheets:
+    """Keep the dashboard's stored snapshot without requiring a Google Sheet."""
+
+    def read_tab(self, _tab: str) -> list[list[str]]:
+        return []
+
+    def replace_tab(self, _tab, _header, _rows, earlier_headers=()) -> None:
+        pass
+
+
+def run_local_roles(
+    env: Mapping[str, str],
+    now: datetime | None = None,
+    progress: Callable[[str, str], None] | None = None,
+    store=None,
+) -> dict[str, Any]:
+    """Discover and read the companies in companies.toml, then persist the dashboard snapshot."""
+    now = now or datetime.now(UTC)
+    store = store or open_store(env)
+    with httpx.Client(follow_redirects=True, timeout=20, headers=HEADERS) as http:
+        companies = managed_companies(store, companies_from_file(ROOT / "companies.toml"))
+        if progress:
+            progress("setup", f"Loaded {len(companies)} active companies from dashboard and companies.toml")
+        discover_companies(
+            http, store, companies, now.date(), dry_run=False, progress=progress
+        )
+        return roles_only(
+            http=http,
+            store=store,
+            sheets=LocalSheets(),
+            now=now,
+            profile=None,
+            templates={},
+            progress=progress,
         )
 
 

@@ -9,9 +9,13 @@ Records are plain JSON-style dicts. DynamoDB has no float type, so numbers are c
 Decimal on the way in and back to int/float on the way out.
 """
 
+import json
 import os
+import sqlite3
 from collections.abc import Mapping
+from contextlib import closing
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -96,6 +100,80 @@ class Store:
         self._table.delete_item(Key={KIND: kind, ID: record_id})
 
 
+class SqlStore:
+    """Persistent local or PostgreSQL records with the same operations as Store."""
+
+    def __init__(self, location: str, postgres: bool = False) -> None:
+        self.location = location
+        self.postgres = postgres
+        if not postgres:
+            Path(location).parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS records ("
+                "kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, "
+                "PRIMARY KEY (kind, id))"
+            )
+
+    def _connect(self):
+        if self.postgres:
+            import psycopg
+
+            return psycopg.connect(self.location)
+        return sqlite3.connect(self.location)
+
+    @property
+    def _placeholder(self) -> str:
+        return "%s" if self.postgres else "?"
+
+    def put(self, kind: str, record_id: str, data: Mapping[str, Any]) -> None:
+        record = _record(_item(kind, record_id, data))
+        values = (kind, record_id, json.dumps(record, ensure_ascii=False))
+        p = self._placeholder
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                f"INSERT INTO records (kind, id, data) VALUES ({p}, {p}, {p}) "
+                "ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data",
+                values,
+            )
+
+    def add_if_new(self, kind: str, record_id: str, data: Mapping[str, Any]) -> bool:
+        record = _record(_item(kind, record_id, data))
+        p = self._placeholder
+        with closing(self._connect()) as connection, connection:
+            result = connection.execute(
+                f"INSERT INTO records (kind, id, data) VALUES ({p}, {p}, {p}) "
+                "ON CONFLICT (kind, id) DO NOTHING",
+                (kind, record_id, json.dumps(record, ensure_ascii=False)),
+            )
+            return result.rowcount == 1
+
+    def get(self, kind: str, record_id: str) -> dict[str, Any] | None:
+        p = self._placeholder
+        with closing(self._connect()) as connection, connection:
+            found = connection.execute(
+                f"SELECT data FROM records WHERE kind = {p} AND id = {p}",
+                (kind, record_id),
+            ).fetchone()
+        return json.loads(found[0]) if found else None
+
+    def list(self, kind: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as connection, connection:
+            found = connection.execute(
+                f"SELECT data FROM records WHERE kind = {self._placeholder} ORDER BY id",
+                (kind,),
+            ).fetchall()
+        return [json.loads(row[0]) for row in found]
+
+    def delete(self, kind: str, record_id: str) -> None:
+        p = self._placeholder
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                f"DELETE FROM records WHERE kind = {p} AND id = {p}",
+                (kind, record_id),
+            )
+
+
 def create_table(resource, name: str):
     """Create the table with on-demand billing (no capacity to manage, pay per request)."""
     table = resource.create_table(
@@ -114,7 +192,17 @@ def create_table(resource, name: str):
     return table
 
 
-def open_store(env: Mapping[str, str] = os.environ) -> Store:
+def open_store(env: Mapping[str, str] = os.environ) -> Store | SqlStore:
+    backend = env.get("STORE_BACKEND", "").strip().lower()
+    if backend == "postgres":
+        url = env.get("DATABASE_URL", "").strip()
+        if not url:
+            raise ValueError("Missing settings: DATABASE_URL")
+        return SqlStore(url, postgres=True)
+    if backend == "sqlite" or (not backend and not env.get("AWS_REGION")):
+        return SqlStore(env.get("SQLITE_PATH", "data/jobs-agent.sqlite"))
+    if backend not in ("", "dynamodb"):
+        raise ValueError(f"Unknown STORE_BACKEND: {backend}")
     values = {name: env.get(name, "").strip() for name in ("JOBS_TABLE", "AWS_REGION")}
     missing = [name for name, value in values.items() if not value]
     if missing:

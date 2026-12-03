@@ -4,6 +4,7 @@ Dependencies are passed in, so a laptop run, the Lambda function and the tests s
 Each step saves its own results, so a failure in a later step loses nothing from earlier ones.
 """
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ from agent.calls import who_is
 from agent.careers import (
     companies_from_tab,
     discover_companies,
-    merge_companies,
+    managed_companies,
     open_roles,
     read_roles,
 )
@@ -79,15 +80,26 @@ def run_roles(
     now: datetime,
     profile: Profile | None = None,
     templates: dict[str, str] | None = None,
+    progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Read only the career-site feeds and rebuild the action list. No mail is read and no
     model is called, so it is quick and free: for a second look later in the day."""
     today = now.astimezone(OWNER_TIMEZONE).date()
     read = read_roles(
-        http, store, today, max_age_days=ROLE_MAX_AGE_DAYS, dry_run=False, now=now
+        http,
+        store,
+        today,
+        max_age_days=ROLE_MAX_AGE_DAYS,
+        dry_run=False,
+        now=now,
+        progress=progress,
     )
+    if progress:
+        progress("today", "Rebuilding the Today list from saved roles")
     actions = refresh_today(store, sheets, today, profile, templates or {})
     mark_checked(store, now, roles=True)
+    if progress:
+        progress("save", f"Saved {len(actions)} actions and the latest check time")
     return {
         "date": today.isoformat(),
         "companies_read": len(read["per_company"]),
@@ -231,8 +243,8 @@ def run_daily(
         for lead_id, lead in leads.items()
     )
 
-    companies = merge_companies(
-        companies_from_tab(sheets.read_tab("Companies")), extra_companies or []
+    companies = managed_companies(
+        store, companies_from_tab(sheets.read_tab("Companies")), extra_companies or []
     )
     discover_companies(http, store, companies, today, dry_run=False)
     read = read_roles(

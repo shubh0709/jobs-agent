@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from agent.company_keys import company_key
 from agent.extract import MailFacts, find_phones
 from agent.schemas import Email
 from agent.triage import HIRING_SYSTEM_DOMAINS
@@ -26,20 +27,6 @@ _RANK = {
     "offer": 5,
 }
 CLOSED_STAGES = ("rejection", "offer")
-_COMPANY_NOISE = re.compile(
-    r"\b(pvt|private|ltd|limited|inc|llp|llc|corp|corporation|co|india|group|and|the|"
-    r"technologies|technology|solutions|services|software|systems)\b"
-)
-# Different names for one company, by key. Add to this as the sheet shows new splits.
-ALIASES = {
-    "ltm": "ltimindtree",
-    "ltmindtree": "ltimindtree",
-    "lti": "ltimindtree",
-    "jpmorgan": "jpmorganchase",
-    "jpmc": "jpmorganchase",
-    "bnymellon": "bny",
-    "purestorage": "everpure",
-}
 _AUTOMATED = re.compile(
     r"(^|[._-])(notifications?|alerts?|mailer|sender|admin|info|support|careerhub|jobs?|"
     r"interview\d*|proctor\d*|hr|talent|recruitment|hiring|team)([._-]|$)"
@@ -57,17 +44,6 @@ _AUTOMATED_ANYWHERE = (
     "recruiting",
 )
 _REFERRAL = re.compile(r"referr", re.IGNORECASE)
-
-
-def company_key(name: str) -> str:
-    """A stable key for a company name: 'Acme Technologies Pvt. Ltd.' and 'ACME' are the same,
-    as are 'Taylor & Francis' / 'Taylor and Francis' and 'JPMorganChase' / 'JPMorgan Chase'."""
-    text = re.sub(r"\(.*?\)", " ", name.lower())  # "Everpure (formerly Pure Storage)"
-    text = text.rpartition(" for ")[2]  # "Quess IT for Mastercard" is a Mastercard job
-    text = re.sub(r"[^a-z0-9 ]", " ", text)
-    core = _COMPANY_NOISE.sub(" ", text).split()
-    key = "".join(core or text.split())
-    return ALIASES.get(key, key)
 
 
 def is_person_address(address: str) -> bool:

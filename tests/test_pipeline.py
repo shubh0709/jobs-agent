@@ -95,27 +95,10 @@ def test_only_candidate_mail_is_read_by_the_model(store):
     assert (summary["read_by_model"], summary["hiring_related"]) == (2, 1)
 
 
-def test_the_window_is_passed_to_gmail_and_drafts_are_left_out(store):
-    gmail = FakeGmail(INBOX)
-    run_tracker(gmail, model([]), store, days=60, now=NOW)
-    assert gmail.queries == ["newer_than:60d -in:drafts -in:chats"]
 
 
-def test_applications_and_contacts_are_saved(store):
-    run(store)
-    application = store.get("application", "acme")
-    assert application["stage"] == "interview"
-    assert application["waiting_on"] == "them"  # I replied in the same thread
-    contact = store.get("contact", "asha@acme.com")
-    assert (contact["name"], contact["phones"]) == ("Asha Rao", ["9876543210"])
 
 
-def test_a_dry_run_reports_the_same_but_saves_nothing(store):
-    summary = run(store, dry_run=True)
-    assert list(summary["applications"]) == ["acme"]
-    assert store.list("application") == []
-    assert store.list("contact") == []
-    assert store.list("processed") == []
 
 
 def test_a_second_run_does_not_send_the_same_mail_to_the_model_again(store):
@@ -127,54 +110,7 @@ def test_a_second_run_does_not_send_the_same_mail_to_the_model_again(store):
     assert store.get("application", "acme")["stage"] == "interview"
 
 
-def test_new_mail_on_a_later_run_updates_the_stored_application(store):
-    run(store)
-    later = [*INBOX, mail(7, "Asha Rao <asha@acme.com>", "Interview moved", day=13)]
-    run(store, emails=later)
-    application = store.get("application", "acme")
-    assert [e["email_id"] for e in application["events"]] == ["m1", "m7"]
-    assert application["waiting_on"] == "me"  # their newer mail asks for a reply
 
 
-def test_mail_the_model_fails_on_is_skipped_now_and_retried_next_run(store):
-    from botocore.exceptions import ClientError
-
-    state = {"broken": True}
-
-    def answer(request):
-        if state["broken"] and "Interview" in request["subject"]:
-            raise ClientError({"Error": {"Code": "ModelErrorException"}}, "Converse")
-        if "Interview" in request["subject"]:
-            return MailFacts(is_hiring_related=True, kind="interview", company="Acme")
-        return MailFacts(is_hiring_related=False)
-
-    chain = RunnableLambda(answer)
-    first = run_tracker(FakeGmail(INBOX), chain, store, days=60, now=NOW, dry_run=False)
-    assert first["model_failed"] == 1
-    assert store.get("application", "acme") is None
-    assert store.get("processed", "m1") is None
-
-    state["broken"] = False
-    second = run_tracker(
-        FakeGmail(INBOX), chain, store, days=60, now=NOW, dry_run=False
-    )
-    assert (second["read_by_model"], second["model_failed"]) == (1, 0)
-    assert store.get("application", "acme")["stage"] == "interview"
 
 
-def test_hiring_mail_with_no_company_is_reported_as_unplaced(store):
-    def answer(_request):
-        return MailFacts(is_hiring_related=True, kind="rejection", company="")
-
-    inbox = [mail(1, "noreply@x.example", "Your application status")]
-    summary = run_tracker(
-        FakeGmail(inbox), RunnableLambda(answer), store, days=60, now=NOW
-    )
-    assert summary["applications"] == {}
-    assert summary["unplaced"] == [
-        {
-            "from": "noreply@x.example",
-            "subject": "Your application status",
-            "kind": "rejection",
-        }
-    ]

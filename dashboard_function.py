@@ -33,8 +33,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 import tomllib
+import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -43,6 +45,9 @@ import boto3
 
 from agent.asks import ASK_KIND, STATUSES, new_ask, nudges, same_person
 from agent.calls import new_call, who_is
+from agent.company_import import rows_from_upload
+from agent.company_keys import company_key
+from agent.latex_reference import reference as latex_reference
 from agent.marks import (
     AUTO_CLOSE_AFTER_DAYS,
     CLOSED_KIND,
@@ -53,6 +58,7 @@ from agent.marks import (
     follow_up_due,
     in_force,
 )
+from agent.resume_files import parse_resume
 from agent.store import ID, KIND, open_store
 
 SESSION_DAYS = 30
@@ -80,6 +86,8 @@ LOGIN = """<!doctype html><meta name=viewport content="width=device-width,initia
 
 
 def _parameters(env, ssm=None) -> dict[str, str]:
+    if env.get("LOCAL_MODE") == "1":
+        return {"dashboard-secret": env["DASHBOARD_SECRET"]}
     prefix = env["PARAM_PREFIX"].rstrip("/")
     names = [f"{prefix}/dashboard-login", f"{prefix}/dashboard-secret"]
     found = (ssm or boto3.client("ssm")).get_parameters(
@@ -490,12 +498,19 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
 
     if method == "GET" and path == "/api/roles":
         roles = _records(store, "role")
+        attempts = _records(store, "application_attempt")
         applied_ids = set(_records(store, "applied"))
         latest = max((r.get("last_seen", "") for r in roles.values()), default="")
         listed = [
             {
                 "id": role_id,
                 "applied": role_id in applied_ids,
+                "attempt_status": attempts.get(role_id, {}).get("status", ""),
+                "attempt_error": attempts.get(role_id, {}).get("error", ""),
+                "resume_version_id": attempts.get(role_id, {}).get("resume_version_id", ""),
+                "match_percent": attempts.get(role_id, {}).get("match_percent", ""),
+                "resume_format": attempts.get(role_id, {}).get("resume_format", ""),
+                "pending_questions": attempts.get(role_id, {}).get("pending", []),
                 **{
                     k: r.get(k, "")
                     for k in (
@@ -507,14 +522,190 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
                         "posted",
                         "connection",
                         "first_seen_at",
+                        "searched_at",
                     )
                 },
             }
             for role_id, r in roles.items()
-            if r.get("last_seen") == latest
+            if r.get("last_seen") == latest or r.get("source") == "direct"
         ]
-        listed.sort(key=lambda r: r["posted"], reverse=True)
-        return _reply(200, {"read_on": latest, "roles": listed})
+        listed.sort(key=lambda r: (r["posted"], r["searched_at"]), reverse=True)
+        return _reply(200, {"read_on": latest, "searched_at": (store.get("status", "latest") or {}).get("roles_checked_at", ""), "roles": listed})
+
+    if method == "GET" and path == "/api/companies":
+        companies = _records(store, "company")
+        return _reply(200, {"companies": [
+            {"key": key, "name": c.get("name", key), "tier": c.get("tier", "B"),
+             "careers_url": c.get("careers_url", ""), "active": c.get("active", True),
+             "readable": c.get("readable", False), "last_read_on": c.get("last_read_on", "")}
+            for key, c in sorted(companies.items(), key=lambda item: item[1].get("name", item[0]).casefold())]})
+
+    if method == "POST" and path in ("/api/company", "/api/companies/import"):
+        data = json.loads(_body(event) or "{}")
+        if path.endswith("/import"):
+            try:
+                entries = rows_from_upload(str(data.get("filename", "")), str(data.get("content", "")))
+            except (ValueError, KeyError, OSError, UnicodeError, zipfile.BadZipFile) as error:
+                return _reply(400, {"error": str(error)})
+        else:
+            entries = [data]
+        if len(entries) > 1000:
+            return _reply(400, {"error": "Import at most 1000 companies at a time."})
+        changed = 0
+        for entry in entries:
+            name = str(entry.get("name", "")).strip()[:120]
+            key = company_key(name)
+            tier = str(entry.get("tier", "B")).upper()
+            if not key or tier not in ("A", "B", "C"):
+                if len(entries) == 1:
+                    return _reply(400, {"error": "Enter a company name and tier A, B or C."})
+                continue
+            existing = store.get("company", key) or {}
+            active = entry.get("active", existing.get("active", True))
+            if not isinstance(active, bool):
+                return _reply(400, {"error": "Active must be true or false."})
+            store.put("company", key, {
+                **{k: v for k, v in existing.items() if k not in (KIND, ID)},
+                "name": name, "tier": tier, "active": active,
+                "careers_url": str(entry.get("careers_url", existing.get("careers_url", ""))).strip()[:500],
+            })
+            changed += 1
+        return _reply(200, {"ok": True, "changed": changed})
+
+    if method == "POST" and path == "/api/company/active":
+        data = json.loads(_body(event) or "{}")
+        key = str(data.get("key", ""))
+        active = data.get("active")
+        record = store.get("company", key)
+        if not record or not isinstance(active, bool):
+            return _reply(400, {"error": "Choose an existing company and an active state."})
+        store.put("company", key, {**{k: v for k, v in record.items() if k not in (KIND, ID)}, "active": active})
+        return _reply(200, {"ok": True})
+
+    if method == "GET" and path == "/api/application-settings":
+        saved = store.get("application_settings", "current") or {}
+        resume = store.get("profile", "resume") or {}
+        return _reply(200, {"answer_doc_url": saved.get("answer_doc_url", ""),
+                            "max_concurrent_jobs": saved.get("max_concurrent_jobs", 3),
+                            "allow_confirmed_submit": saved.get("allow_confirmed_submit", False),
+                            "isolated_google_email": saved.get("isolated_google_email", ""),
+                            "answer_file_name": (store.get("application_answers", "current") or {}).get("filename", ""),
+                            "resume_url": saved.get("resume_url", ""),
+                            **{key: saved.get(key, "") for key in ("name", "email", "phone", "linkedin_url", "portfolio_url", "github_url")},
+                            "resume_name": resume.get("filename", ""),
+                            "resume_has_latex": bool(resume.get("latex")),
+                            "resume_has_text": bool(resume.get("text")),
+                            "resume_has_file": bool(resume.get("content"))})
+
+    if method == "POST" and path == "/api/application-settings":
+        data = json.loads(_body(event) or "{}")
+        saved = store.get("application_settings", "current") or {}
+        record = {k: v for k, v in saved.items() if k not in (KIND, ID)}
+        for field, pattern in (
+            ("answer_doc_url", r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+"),
+            ("resume_url", r"https://(?:drive\.google\.com/file/d|docs\.google\.com/document/d)/[A-Za-z0-9_-]+"),
+        ):
+            if field in data:
+                value = str(data[field]).strip()
+                if value and not re.match(pattern, value):
+                    return _reply(400, {"error": f"Enter a valid Google Drive link for {field}."})
+                record[field] = value[:500]
+        for field in ("name", "email", "phone", "linkedin_url", "portfolio_url", "github_url"):
+            if field in data:
+                record[field] = str(data[field]).strip()[:300]
+        if "isolated_google_email" in data:
+            email = str(data["isolated_google_email"]).strip().lower()
+            if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+                return _reply(400, {"error": "Enter a valid Google email for isolated Chrome."})
+            record["isolated_google_email"] = email[:254]
+        if "allow_confirmed_submit" in data:
+            if not isinstance(data["allow_confirmed_submit"], bool):
+                return _reply(400, {"error": "Choose whether confirmed submission is enabled."})
+            record["allow_confirmed_submit"] = data["allow_confirmed_submit"]
+        if "max_concurrent_jobs" in data:
+            count = data["max_concurrent_jobs"]
+            if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10:
+                return _reply(400, {"error": "Choose 1 to 10 concurrent jobs."})
+            record["max_concurrent_jobs"] = count
+        store.put("application_settings", "current", record)
+        return _reply(200, {"ok": True})
+
+    if method == "POST" and path == "/api/resume/upload":
+        data = json.loads(_body(event) or "{}")
+        filename = str(data.get("filename", ""))[:150]
+        try:
+            text, suffix = parse_resume(filename, str(data.get("content", "")))
+        except (ValueError, OSError, KeyError, UnicodeError, ImportError, zipfile.BadZipFile) as error:
+            return _reply(400, {"error": str(error)})
+        store.put("profile", "resume", {"text": text, "filename": filename,
+                                         "format": suffix, "content": data["content"]})
+        settings = store.get("application_settings", "current") or {}
+        store.put("application_settings", "current", {
+            **{k: v for k, v in settings.items() if k not in (KIND, ID)},
+            "resume_url": "",
+        })
+        return _reply(200, {"ok": True, "filename": filename, "characters": len(text)})
+
+    if method == "POST" and path == "/api/resume/latex":
+        data = json.loads(_body(event) or "{}")
+        try:
+            record = latex_reference(data.get("latex", ""))
+        except (ValueError, TypeError) as error:
+            return _reply(400, {"error": str(error)})
+        store.put("profile", "resume", record)
+        settings = store.get("application_settings", "current") or {}
+        store.put("application_settings", "current", {
+            **{k: v for k, v in settings.items() if k not in (KIND, ID)}, "resume_url": ""})
+        return _reply(200, {"ok": True, "characters": len(record["text"])})
+
+    if method == "GET" and path == "/api/resume/reference":
+        resume = store.get("profile", "resume") or {}
+        return _reply(200, {"latex": resume.get("latex", "")})
+
+    if method == "GET" and path == "/api/resume-version":
+        version_id = (event.get("queryStringParameters") or {}).get("id", "")
+        version = store.get("resume_version", version_id)
+        if not version:
+            return _reply(404, {"error": "Resume version not found."})
+        return _reply(200, {"id": version_id, **{k: v for k, v in version.items() if k not in (KIND, ID)}})
+
+    if method == "POST" and path == "/api/resume-version/upload":
+        from agent.resume_versions import snapshot_uploaded
+        data = json.loads(_body(event) or "{}")
+        role_id = str(data.get("id", ""))[:300]
+        role = store.get("role", role_id)
+        if not role:
+            return _reply(404, {"error": "That role is no longer in the list."})
+        filename = str(data.get("filename", ""))[:150]
+        try:
+            text, suffix = parse_resume(filename, str(data.get("content", "")))
+            if not hasattr(store, "location") and len(data["content"]) > 330_000:
+                raise ValueError("Resume file must be under 250 KB for DynamoDB storage")
+        except (ValueError, OSError, KeyError, UnicodeError, ImportError, zipfile.BadZipFile) as error:
+            return _reply(400, {"error": str(error)})
+        version = snapshot_uploaded(store, role, {"text": text, "filename": filename,
+                                                  "format": suffix, "content": data["content"]})
+        attempt = store.get("application_attempt", role_id) or {}
+        store.put("application_attempt", role_id, {
+            **{k: v for k, v in attempt.items() if k not in (KIND, ID)},
+            "resume_version_id": version["id"], "resume_format": suffix,
+            "status": "resume attached"})
+        return _reply(200, {"ok": True, "resume_version_id": version["id"]})
+
+    if method == "POST" and path == "/api/answers/upload":
+        data = json.loads(_body(event) or "{}")
+        filename = str(data.get("filename", ""))[:150]
+        try:
+            text, _ = parse_resume(filename, str(data.get("content", "")))
+        except (ValueError, OSError, KeyError, UnicodeError, ImportError, zipfile.BadZipFile) as error:
+            return _reply(400, {"error": str(error)})
+        store.put("application_answers", "current", {"text": text, "filename": filename})
+        settings = store.get("application_settings", "current") or {}
+        store.put("application_settings", "current", {
+            **{k: v for k, v in settings.items() if k not in (KIND, ID)},
+            "answer_doc_url": "",
+        })
+        return _reply(200, {"ok": True, "filename": filename})
 
     if method == "POST" and path == "/api/done":
         data = json.loads(_body(event) or "{}")
@@ -580,6 +771,11 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
         role = store.get("role", role_id)
         if role is None:
             return _reply(404, {"error": "That role is no longer in the list."})
+        version_id = str(data.get("resume_version_id") or
+                         (store.get("application_attempt", role_id) or {}).get("resume_version_id", ""))
+        version = store.get("resume_version", version_id) if version_id else None
+        if not version or version.get("role_id") != role_id or not (version.get("pdf_base64") or version.get("file_base64")):
+            return _reply(409, {"error": "Attach the exact resume used for this role in Roles before marking it applied."})
         via = str(data.get("via", "direct"))[:40]
         record = {
             "company": role["company"],
@@ -589,8 +785,17 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
             "via": via,
             "on": today,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now)),
+            "resume_version_id": version_id,
         }
         store.put("applied", role_id, record)
+        history = [item for item in store.list("application_history")
+                   if item.get("role_id") == role_id]
+        if history:
+            latest = max(history, key=lambda item: item.get("completed_at", ""))
+            history_fields = {k: v for k, v in latest.items() if k not in (KIND, ID)}
+            history_fields.update(application_status="applied", submitted_at=record["at"],
+                                  applied_at=record["at"], marked_applied_via=via)
+            store.put("application_history", latest[ID], history_fields)
         # Applied means it no longer belongs in the fresh lists.
         done = {
             "on": today,

@@ -5,16 +5,17 @@ threads; everything that touches the store happens on the calling thread afterwa
 """
 
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent.company_keys import company_key
 from agent.discover import KNOWN, discover, slugs_for
 from agent.feeds import Job, can_read, read_jobs
 from agent.job_filter import relevant
 from agent.store import ID, KIND, Store
-from agent.tracker import company_key
 
 COMPANY, ROLE = "company", "role"
 # Column names in the owner's Companies tab.
@@ -102,6 +103,18 @@ def merge_companies(*lists: list[dict[str, str]]) -> list[dict[str, str]]:
     return list(merged.values())
 
 
+def managed_companies(store: Store, *sources: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Combine seed lists with dashboard records; dashboard edits and inactive flags win."""
+    seeded = {item["key"]: item for item in merge_companies(*sources)}
+    for key, saved in _records(store, COMPANY).items():
+        if key in seeded:
+            seeded[key] = {**seeded[key], **{field: saved[field] for field in
+                ("name", "tier", "careers_url", "connection", "active") if field in saved}}
+        else:
+            seeded[key] = {"key": key, **saved}
+    return [item for item in seeded.values() if item.get("active", True)]
+
+
 def _records(store: Store, kind: str) -> dict[str, dict[str, Any]]:
     return {
         record[ID]: {k: v for k, v in record.items() if k not in (KIND, ID)}
@@ -120,6 +133,7 @@ def discover_companies(
     workers: int = 8,
     pages_from=None,
     max_pages: int | None = None,
+    progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Company records by key, with a recipe for each. A company that already has a recipe is
     not looked at again unless `redo`; its tier, URL and connection are still refreshed."""
@@ -149,12 +163,37 @@ def discover_companies(
             http, company["name"], company["careers_url"], pages_from, **limits
         )
 
+    if progress:
+        progress(
+            "discover",
+            f"Checking discovery recipes for {len(companies)} companies; {len(todo)} need a new lookup",
+        )
     if workers <= 1:
         # In this thread: a browser can only be driven from the thread that started it.
-        recipes = [look(company) for company in todo]
+        recipes = []
+        for index, company in enumerate(todo, 1):
+            recipe = look(company)
+            recipes.append(recipe)
+            if progress:
+                progress(
+                    "discover",
+                    f"{index}/{len(todo)} {company['name']}: {recipe['system']}",
+                )
     else:
         with ThreadPoolExecutor(workers) as pool:
-            recipes = list(pool.map(look, todo))
+            futures = {
+                pool.submit(look, company): index for index, company in enumerate(todo)
+            }
+            recipes = [None] * len(todo)
+            for completed, future in enumerate(as_completed(futures), 1):
+                index = futures[future]
+                recipe = future.result()
+                recipes[index] = recipe
+                if progress:
+                    progress(
+                        "discover",
+                        f"{completed}/{len(todo)} {todo[index]['name']}: {recipe['system']}",
+                    )
     found = {}
     for company, recipe in zip(todo, recipes, strict=True):
         earlier = known.get(company["key"], {}).get("recipe")
@@ -169,6 +208,7 @@ def discover_companies(
         record = {
             **known.get(key, {}),
             **{k: v for k, v in company.items() if k != "key"},
+            "active": company.get("active", True),
         }
         if key in found:
             record["recipe"] = found[key]
@@ -198,6 +238,7 @@ def read_roles(
     dry_run: bool = True,
     workers: int = 8,
     now: datetime | None = None,
+    progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Read every readable company's feed and bring role records up to date.
 
@@ -208,12 +249,28 @@ def read_roles(
         key: company
         for key, company in _records(store, COMPANY).items()
         if company.get("tier") in tiers and can_read(company.get("recipe"))
+        and company.get("active", True)
     }
     keys = list(companies)
+    if progress:
+        progress("feeds", f"Reading {len(keys)} readable company feeds")
     with ThreadPoolExecutor(max(1, workers)) as pool:
-        results = list(
-            pool.map(lambda key: _read_one(http, companies[key], today), keys)
-        )
+        futures = {
+            pool.submit(_read_one, http, companies[key], today): index
+            for index, key in enumerate(keys)
+        }
+        results = [None] * len(keys)
+        for completed, future in enumerate(as_completed(futures), 1):
+            index = futures[future]
+            jobs, error = future.result()
+            results[index] = (jobs, error)
+            if progress:
+                name = companies[keys[index]]["name"]
+                summary = (
+                    error
+                    or f"{len(jobs)} jobs, {len(relevant(jobs, today, max_age_days))} relevant"
+                )
+                progress("feeds", f"{completed}/{len(keys)} {name}: {summary}")
 
     known = _records(store, ROLE)
     roles, new_ids, per_company, errors = dict(known), [], {}, {}
@@ -240,6 +297,7 @@ def read_roles(
                     "first_seen", today.isoformat()
                 ),
                 "last_seen": today.isoformat(),
+                "searched_at": now.isoformat() if now else datetime.now().astimezone().isoformat(),
                 # The moment (not just the day) it first appeared: what "new since the
                 # last check" is measured from. Roles stored before this existed have none.
                 "first_seen_at": known.get(job.id, {}).get("first_seen_at")

@@ -4,7 +4,7 @@
     uv run python scripts/push_resume.py path/to.txt
 
 resume.txt is plain text (gitignored). Leave out your phone and email: the model does not need
-them. The text is saved in the project's DynamoDB table.
+them. The text is saved in the configured store (SQLite, PostgreSQL, or DynamoDB).
 """
 
 import sys
