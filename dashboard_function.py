@@ -508,6 +508,77 @@ def handler(event, context, env=os.environ, store=None, lambda_client=None, now=
         listed.sort(key=lambda r: (r["posted"], r["searched_at"]), reverse=True)
         return _reply(200, {"read_on": latest, "searched_at": (store.get("status", "latest") or {}).get("roles_checked_at", ""), "roles": listed})
 
+    if method == "GET" and path == "/api/tracker":
+        roles = _records(store, "role")
+        attempts = _records(store, "application_attempt")
+        outcomes = _records(store, "job_tracker")
+        applied = _records(store, "applied")
+        history = sorted(
+            store.list("application_history"),
+            key=lambda row: row.get("completed_at", ""),
+            reverse=True,
+        )
+        latest_history = {}
+        for item in history:
+            latest_history.setdefault(item.get("role_id", ""), item)
+        rows = []
+        for role_id in set(roles) | set(attempts) | set(outcomes) | set(applied) | set(latest_history):
+            role = roles.get(role_id, {})
+            attempt = attempts.get(role_id, {})
+            outcome = outcomes.get(role_id, {})
+            applied_record = applied.get(role_id, {})
+            past = latest_history.get(role_id, {})
+            app_status = str(past.get("application_status", "") or attempt.get("status", "")).lower()
+            if applied_record or app_status in ("applied", "submitted", "submit clicked"):
+                status = "applied"
+            elif outcome.get("status") in ("rejected", "pending", "applied"):
+                status = outcome["status"]
+            elif any(word in app_status for word in ("reject", "declin")):
+                status = "rejected"
+            elif app_status in ("queued", "working", "review", "needs review", "pending", "resume attached"):
+                status = "pending"
+            elif app_status:
+                status = "prepared"
+            else:
+                status = "not applied"
+            requirements = attempt.get("missing_requirements", []) or past.get("missing_requirements", [])
+            reason = outcome.get("reason", "")
+            if status == "rejected" and not reason:
+                reason = attempt.get("rejection_reason", "") or past.get("rejection_reason", "")
+            rows.append({
+                "id": role_id,
+                "company": role.get("company") or past.get("company") or attempt.get("company", ""),
+                "title": role.get("title") or past.get("title") or attempt.get("title", ""),
+                "location": role.get("location", ""),
+                "posted": role.get("posted", ""),
+                "url": role.get("url") or past.get("url") or attempt.get("url", ""),
+                "status": status,
+                "reason_category": outcome.get("reason_category", ""),
+                "reason": reason,
+                "missing_requirements": requirements,
+                "match_percent": attempt.get("match_percent", past.get("resume_match_percent")),
+                "updated_at": outcome.get("updated_at", ""),
+                "applied_at": applied_record.get("at") or past.get("applied_at", ""),
+                "attempt_status": attempt.get("status", ""),
+            })
+        rows.sort(key=lambda row: (row["updated_at"] or row["applied_at"], row["company"].casefold(), row["title"].casefold()), reverse=True)
+        return _reply(200, {"rows": rows})
+
+    if method == "POST" and path == "/api/tracker/status":
+        data = json.loads(_body(event) or "{}")
+        role_id = str(data.get("id", ""))[:300]
+        status_value = str(data.get("status", ""))
+        reason_category = str(data.get("reason_category", ""))[:80]
+        reason = str(data.get("reason", "")).strip()[:1000]
+        if not role_id or status_value not in ("pending", "rejected", "applied"):
+            return _reply(400, {"error": "Choose a job and a supported tracker status."})
+        if status_value == "rejected" and not reason:
+            return _reply(400, {"error": "Add the rejection reason before saving this job as rejected."})
+        if status_value == "rejected" and reason_category not in ("experience", "skills", "location", "compensation", "role closed", "work authorization", "other"):
+            return _reply(400, {"error": "Choose a rejection reason category."})
+        store.put("job_tracker", role_id, {"status": status_value, "reason_category": reason_category if status_value == "rejected" else "", "reason": reason if status_value == "rejected" else "", "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now))})
+        return _reply(200, {"ok": True})
+
     if method == "GET" and path == "/api/companies":
         companies = _records(store, "company")
         return _reply(200, {"companies": [
