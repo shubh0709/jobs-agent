@@ -1,0 +1,12 @@
+# Copy to profile.toml (gitignored) and fill in. These fill the message templates.
+name = "Your Name"
+phone = ""
+resume_url = ""          # a shareable link to your resume
+linkedin_url = ""
+years_experience = "5+"
+pitch = "backend-heavy full stack work in Java, Python and AWS, plus production GenAI features"
+notice = ""              # e.g. "can join from 8 December"
+expected_ctc = ""        # leave empty to keep it out of messages
+location = "Pune; open to Bengaluru and remote"
+college = ""             # used for the LinkedIn alumni search
+past_employers = []      # e.g. ["Acme", "Globex"]: used to find former colleagues at a company

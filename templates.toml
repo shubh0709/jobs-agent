@@ -1,0 +1,61 @@
+# Message templates. Edit the wording freely; keep the {placeholders}.
+# Placeholders: {first_name} {company} {role} {link} {me} {yoe} {pitch} {notice}
+#               {expected_ctc} {location} {phone} {resume_url} {linkedin_url}
+# A line whose placeholder is empty in your profile (for example "Expected CTC: ") is dropped.
+
+# To someone you know, asking for a referral.
+referral_known = """
+Hi {first_name}, hope you're doing well. I'm looking for my next role and saw this opening at {company}: {role}
+{link}
+It is close to what I've been doing: {pitch}
+Would you be open to referring me? I can send my resume and a short note for the referral form. Thanks a lot!
+"""
+
+# LinkedIn connection note to someone you don't know. LinkedIn allows 300 characters.
+connection_note = """
+Hi, I'm a software engineer with {yoe} years of experience and I'm interested in the {role} role at {company}. Would you be open to a quick chat or a referral? Happy to share my resume. Thanks, {me}
+"""
+
+# To a stranger after they accept the connection request: everything they need to refer you.
+referral_after_accept = """
+Hi, thanks for connecting! I'm applying for this role at {company}: {role}
+{link}
+A quick summary: {yoe} years as a software engineer, {pitch}
+Resume: {resume_url}
+If you're open to referring me, I can send anything the referral form needs. Thanks a lot for your time!
+{me}
+"""
+
+# A nudge to someone you asked for a referral who has not replied. Placeholders here are only
+# {first_name} {company} {role}.
+referral_nudge = """
+Hi {first_name}, just checking in on my note about the {role} role at {company}. No worries if it isn't possible, and thanks either way!
+"""
+
+# When a process has gone quiet.
+follow_up = """
+Hi {first_name},
+
+I wanted to follow up on the {role} role at {company}. I'm still very interested and happy to share anything else you need. Is there an update on next steps?
+
+Thanks,
+{me}
+{phone}
+"""
+
+# Reply to a recruiter who wrote to you about a role.
+reply_outreach = """
+Hi {first_name},
+
+Thanks for reaching out about the {role} role at {company}. I'm interested. My details:
+- Total experience: {yoe} years
+- Notice period: {notice}
+- Expected CTC: {expected_ctc}
+- Location: {location}
+- Resume: {resume_url}
+
+Happy to talk any time. My number is {phone}.
+
+Thanks,
+{me}
+"""

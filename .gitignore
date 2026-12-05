@@ -1,0 +1,38 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+token*.json
+credentials*.json
+service-account*.json
+local.settings.json
+*.pem
+*.key
+
+# Personal config and data
+profile.toml
+data/
+*.sqlite
+*.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Browser automation output
+playwright-report/
+test-results/
+screenshots/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+build/
+resume.txt

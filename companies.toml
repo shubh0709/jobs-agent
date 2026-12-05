@@ -1,0 +1,156 @@
+# Extra companies to watch, on top of the sheet's Companies tab. Edit freely.
+# A company already in the sheet is ignored here. careers_url is optional: discovery also
+# tries obvious addresses and the public job feeds by name. Every entry below was checked:
+# its feed was found and lists jobs in India.
+
+[[company]]
+name = "Cisco"
+tier = "A"
+
+[[company]]
+name = "eBay"
+tier = "A"
+
+[[company]]
+name = "ServiceNow"
+tier = "A"
+
+[[company]]
+name = "Quantiphi"
+tier = "A"
+
+[[company]]
+name = "Intel"
+tier = "A"
+
+[[company]]
+name = "Okta"
+tier = "A"
+
+[[company]]
+name = "Target"
+tier = "A"
+
+[[company]]
+name = "GitLab"
+tier = "A"
+
+[[company]]
+name = "Sarvam AI"
+tier = "A"
+
+[[company]]
+name = "Akamai"
+tier = "A"
+
+[[company]]
+name = "Toast"
+tier = "A"
+
+[[company]]
+name = "Netskope"
+tier = "A"
+
+[[company]]
+name = "Stripe"
+tier = "A"
+
+[[company]]
+name = "Samsara"
+tier = "A"
+
+[[company]]
+name = "Turing"
+tier = "A"
+
+[[company]]
+name = "Atlan"
+tier = "A"
+
+[[company]]
+name = "MongoDB"
+tier = "A"
+
+[[company]]
+name = "Agoda"
+tier = "A"
+
+[[company]]
+name = "Coinbase"
+tier = "A"
+
+[[company]]
+name = "Airbnb"
+tier = "A"
+
+[[company]]
+name = "Paytm"
+tier = "A"
+
+[[company]]
+name = "Twilio"
+tier = "A"
+
+[[company]]
+name = "Tekion"
+tier = "A"
+
+[[company]]
+name = "Sprinklr"
+tier = "A"
+
+[[company]]
+name = "Swiggy"
+tier = "A"
+
+[[company]]
+name = "Meesho"
+tier = "A"
+
+[[company]]
+name = "Freshworks"
+tier = "A"
+
+[[company]]
+name = "Groww"
+tier = "A"
+
+[[company]]
+name = "BrowserStack"
+tier = "A"
+
+[[company]]
+name = "Hevo Data"
+tier = "A"
+
+[[company]]
+name = "Whatfix"
+tier = "A"
+
+[[company]]
+name = "Unacademy"
+tier = "A"
+
+[[company]]
+name = "Uniphore"
+tier = "A"
+
+[[company]]
+name = "Observe.AI"
+tier = "A"
+
+[[company]]
+name = "Sigmoid"
+tier = "A"
+
+[[company]]
+name = "New Relic"
+tier = "A"
+
+[[company]]
+name = "InMobi"
+tier = "A"
+
+[[company]]
+name = "Grab"
+tier = "A"
