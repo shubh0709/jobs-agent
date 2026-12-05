@@ -30,7 +30,7 @@ This application is being kept focused on finding roles at selected companies, p
 | Referrals, call log, Today action list, email pipeline | Legacy dashboard features; not part of the focused flow |
 | Streamlit overview and MCP endpoint | Removed |
 
-The dashboard presents four areas: **Roles**, **Application activity**, **Companies**, and **Settings**. The local server exposes only the company and application API routes. Production and secondary-dashboard entry points have been removed. Some historical modules and tests remain in the repository but are not loaded by the local runtime. Existing SQLite tracking data is preserved.
+The dashboard presents **Roles**, **Tracker**, **Application activity**, **Companies**, **Resume Optimizer**, and **Settings**. Resume Optimizer accepts pasted or linked job descriptions and pasted, linked, or uploaded resumes, then creates a source-grounded PDF with measured requirement coverage. The local server exposes only the company, application, and resume-optimization API routes. Production and secondary-dashboard entry points have been removed. Some historical modules and tests remain in the repository but are not loaded by the local runtime. Existing SQLite tracking data is preserved.
 
 ## Run locally
 

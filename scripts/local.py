@@ -142,13 +142,15 @@ LOCAL_API = {
         "/api/status", "/api/roles", "/api/companies", "/api/application-settings",
         "/api/resume-version", "/api/local-progress", "/api/application-progress",
         "/api/application-activity", "/api/local-resume", "/api/local-events",
-        "/api/application-history", "/api/google/status",
+        "/api/application-history", "/api/google/status", "/api/tracker",
     )
 } | {
     ("POST", path) for path in (
         "/api/run", "/api/company", "/api/companies/import", "/api/company/active",
         "/api/application-settings", "/api/resume/upload", "/api/answers/upload",
+        "/api/resume-optimize",
         "/api/resume-version/upload", "/api/apply",
+        "/api/tracker/status",
         "/api/applied", "/api/unapplied",
         "/api/application/submit", "/api/application-queue/start",
         "/api/google/client", "/api/google/connect", "/api/chrome/isolated/open",
@@ -527,6 +529,15 @@ def make_handler(env, store, tasks, live_run: LiveRun, apply_run: LiveRun | None
                 return
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length).decode() if length else ""
+            if self.command == "POST" and url.path == "/api/resume-optimize":
+                try:
+                    data = json.loads(body or "{}")
+                    from agent.resume_optimizer import optimize_resume
+                    result = optimize_resume(data)
+                    self._json(result)
+                except (ValueError, RuntimeError, TypeError, OSError) as error:
+                    self._json_error(400, str(error))
+                return
             if self.command == "POST" and url.path == "/api/google/client":
                 try:
                     encoded = json.loads(body or "{}").get("content", "")

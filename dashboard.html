@@ -72,6 +72,12 @@
   .codex-panel .activity-list { max-height:none; }
   .codex-entry { border-left:3px solid var(--accent); padding:.4rem .6rem; margin:.45rem 0; background:var(--bg); border-radius:.3rem; }
   .codex-entry .row { justify-content:space-between; }
+  .tracker-wrap { overflow:auto; border:1px solid var(--line); border-radius:.55rem; background:var(--card); }
+  .tracker { border-collapse:collapse; width:100%; min-width:1050px; font-size:.88rem; }
+  .tracker th,.tracker td { padding:.55rem .6rem; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  .tracker th { position:sticky; top:0; background:var(--bg); color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; }
+  .tracker td input[type=text],.tracker td select { max-width:15rem; }
+  .tracker-select { display:flex; gap:.35rem; align-items:center; white-space:nowrap; }
   @media (max-width:900px) { .application-layout { grid-template-columns:1fr; } .codex-panel { position:static; max-height:25rem; } }
 </style>
 <header>
@@ -87,9 +93,9 @@
 </section>
 <main id="view"></main>
 <script>
-const TABS = ["Roles", "Application activity", "Companies", "Settings"];
+const TABS = ["Roles", "Tracker", "Application activity", "Companies", "Resume Optimizer", "Settings"];
 const tabFromHash = () => { const hash = decodeURIComponent(location.hash.slice(1)); return ({ resume: "Settings", answers: "Settings" }[hash] || hash || "Roles"); };
-const state = { tab: tabFromHash(), data: null, roles: null, role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "newest", sort: "posted_desc", shown: 150, selected: new Set(), browserMode: "isolated" } };
+const state = { tab: tabFromHash(), data: null, roles: null, tracker: null, trackerFilter: { q: "", status: "", reason: "" }, role: { q: "", tier: "", city: "", days: "7", conn: false, fresh: false, hideApplied: true, view: "newest", sort: "posted_desc", shown: 150, selected: new Set(), browserMode: "isolated" } };
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const link = (text, href) => { const a = el("a", "", text); a.href = href; if (!href.startsWith("tel:")) { a.target = "_blank"; a.rel = "noopener"; } return a; };
@@ -226,6 +232,56 @@ function renderApplicationActivity() {
   };
   draw();
 }
+async function renderTracker() {
+  const root = view();
+  if (!window.LOCAL_MODE) { root.append(el("p", "muted", "The application tracker is available in the local dashboard.")); return; }
+  const f = state.trackerFilter, filters = el("div", "filters"), search = el("input"), status = el("select"), reason = el("select"), out = el("div");
+  search.type = "search"; search.placeholder = "Search company, title, or reason"; search.value = f.q;
+  for (const [value, label] of [["", "All statuses"], ["applied", "Applied"], ["rejected", "Rejected"], ["pending", "Pending"], ["prepared", "Prepared"], ["not applied", "Not applied"]]) { const option = el("option", "", label); option.value = value; status.append(option); }
+  for (const [value, label] of [["", "All rejection reasons"], ["experience", "Years of experience"], ["skills", "Skills or qualifications"], ["location", "Location or work mode"], ["compensation", "Compensation"], ["role closed", "Role closed"], ["work authorization", "Work authorization"], ["other", "Other"]]) { const option = el("option", "", label); option.value = value; reason.append(option); }
+  status.value = f.status; reason.value = f.reason;
+  filters.append(search, status, reason); root.append(el("h2", "", "Job application tracker"), el("p", "muted", "Review outcomes, record a clear rejection reason, and select pending or rejected jobs to prepare them again in the Chrome queue."), filters, out);
+  const selected = new Set();
+  const draw = () => {
+    out.replaceChildren();
+    if (!state.tracker) { out.append(el("p", "muted", "Loading tracker…")); return; }
+    const q = f.q.trim().toLowerCase();
+    const rows = state.tracker.filter(row => (!f.status || row.status === f.status) && (!f.reason || row.reason_category === f.reason) && (!q || `${row.company} ${row.title} ${row.reason} ${(row.missing_requirements || []).join(" ")}`.toLowerCase().includes(q)));
+    const actions = el("div", "row"), all = el("button", "", "Select all pending and rejected"), clear = el("button", "", "Clear selection"), reapply = el("button", "primary", "Reapply selected"), count = el("span", "muted", `${selected.size} selected`);
+    all.onclick = () => { rows.filter(row => ["pending", "rejected"].includes(row.status)).forEach(row => selected.add(row.id)); draw(); };
+    clear.onclick = () => { selected.clear(); draw(); };
+    reapply.disabled = selected.size === 0;
+    reapply.onclick = async () => { reapply.disabled = true; try { const result = await api("/api/apply", { ids: [...selected], links: [], browser_mode: "isolated" }); selected.clear(); say(result.message || "Selected jobs added to the application queue"); location.hash = "Application activity"; } catch (error) { say(error.message); reapply.disabled = false; } };
+    actions.append(all, clear, reapply, count, el("span", "muted", `${rows.length} jobs`)); out.append(actions);
+    const wrap = el("div", "tracker-wrap"), table = el("table", "tracker"), head = el("thead"), header = el("tr");
+    for (const label of ["Select", "Company / role", "Status", "Rejection reason", "Fit evidence", "Updated", "Job", "Save"]) header.append(el("th", "", label));
+    head.append(header); const body = el("tbody");
+    for (const item of rows) {
+      const tr = el("tr"), pickCell = el("td"), pickLabel = el("label", "tracker-select"), checkbox = el("input"), eligible = ["pending", "rejected"].includes(item.status);
+      checkbox.type = "checkbox"; checkbox.disabled = !eligible; checkbox.checked = selected.has(item.id); checkbox.onchange = () => { checkbox.checked ? selected.add(item.id) : selected.delete(item.id); draw(); };
+      pickLabel.append(checkbox, eligible ? "Reapply" : "—"); pickCell.append(pickLabel); tr.append(pickCell);
+      const job = el("td"); job.append(el("div", "company", item.company || "Unknown company"), el("div", "", item.title || "Untitled role"), el("div", "muted", [item.location, item.posted ? "posted " + item.posted : ""].filter(Boolean).join(" · "))); tr.append(job);
+      const statusCell = el("td"), statusPick = el("select");
+      for (const [value, label] of [["pending", "Pending"], ["rejected", "Rejected"], ["applied", "Applied"]]) { const option = el("option", "", label); option.value = value; statusPick.append(option); }
+      statusPick.value = ["pending", "rejected", "applied"].includes(item.status) ? item.status : "pending"; statusCell.append(statusPick); tr.append(statusCell);
+      const reasonCell = el("td"), category = el("select"), reasonText = el("input"); reasonText.type = "text"; reasonText.placeholder = "Add specific reason"; reasonText.value = item.reason || "";
+      for (const [value, label] of [["", "Choose reason"], ["experience", "Years of experience"], ["skills", "Skills or qualifications"], ["location", "Location or work mode"], ["compensation", "Compensation"], ["role closed", "Role closed"], ["work authorization", "Work authorization"], ["other", "Other"]]) { const option = el("option", "", label); option.value = value; category.append(option); }
+      category.value = item.reason_category || ""; reasonCell.append(category, reasonText); tr.append(reasonCell);
+      const evidence = el("td"); evidence.append(item.match_percent != null ? el("div", "muted", `Resume requirement coverage: ${item.match_percent}%`) : el("span", "muted", "—"));
+      if (item.missing_requirements?.length) evidence.append(el("div", "muted", "Not found: " + item.missing_requirements.join(", ")));
+      tr.append(evidence, el("td", "muted", item.updated_at || item.applied_at ? when(item.updated_at || item.applied_at) : "—"));
+      const jobLink = el("td"); if (/^https?:\/\//i.test(item.url || "")) jobLink.append(link("Open", item.url)); else jobLink.textContent = "—"; tr.append(jobLink);
+      const saveCell = el("td"), save = el("button", "", "Save");
+      save.onclick = async () => { try { await api("/api/tracker/status", { id: item.id, status: statusPick.value, reason_category: category.value, reason: reasonText.value }); state.tracker = (await api("/api/tracker")).rows; say("Tracker outcome saved"); draw(); } catch (error) { say(error.message); } };
+      saveCell.append(save); tr.append(saveCell); body.append(tr);
+    }
+    if (!rows.length) { const row = el("tr"), cell = el("td", "muted", "No jobs match these filters."); cell.colSpan = 8; row.append(cell); body.append(row); }
+    table.append(head, body); wrap.append(table); out.append(wrap);
+  };
+  search.oninput = () => { f.q = search.value; draw(); }; status.onchange = () => { f.status = status.value; draw(); }; reason.onchange = () => { f.reason = reason.value; draw(); };
+  draw();
+  try { state.tracker = (await api("/api/tracker")).rows; draw(); } catch (error) { out.replaceChildren(el("p", "muted", error.message)); }
+}
 const isNew = (firstSeenAt) => { const previous = (state.data || {}).previous_roles_checked_at || ""; return Boolean(firstSeenAt && previous && firstSeenAt > previous); };
 function when(iso) {
   if (!iso) return "never";
@@ -355,6 +411,39 @@ async function renderSettings() {
   answerUpload.onclick = async () => { const chosen = answerFile.files[0]; if (!chosen) return say("Choose an answer file."); if (chosen.size > 5000000) return say("The answer file must be under 5 MB."); try { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); const result = await api("/api/answers/upload", { filename: chosen.name, content: btoa(binary) }); answer.value = ""; answerStatus.textContent = `Uploaded: ${result.filename}`; say("Answers saved"); } catch (e) { say(e.message); } };
 }
 
+function renderResumeOptimizer() {
+  const v = view(), card = el("div", "card"), jd = el("textarea"), jdUrl = el("input"), resume = el("textarea"), resumeUrl = el("input"), file = el("input"), title = el("input"), company = el("input"), run = el("button", "primary", "Generate tailored resume"), status = el("p", "muted"), output = el("div");
+  jd.placeholder = "Paste the complete job description here"; jd.style.minHeight = "10rem";
+  jdUrl.type = "url"; jdUrl.placeholder = "https://company.example/careers/job-123";
+  resume.placeholder = "Paste your resume text here"; resume.style.minHeight = "10rem";
+  resumeUrl.type = "url"; resumeUrl.placeholder = "https://… (public PDF, DOCX, TXT, Markdown, or source page)";
+  file.type = "file"; file.accept = ".pdf,.docx,.txt";
+  title.placeholder = "Job title (optional)"; company.placeholder = "Company (optional)";
+  const jdLabel = el("label", "field", "Job description — paste it or enter a link"); jdLabel.append(jd, jdUrl);
+  const resumeLabel = el("label", "field", "Your resume — paste text, enter a public link, or upload a file"); resumeLabel.append(resume, resumeUrl, file);
+  card.append(el("h2", "", "Tailor a resume to one job"), el("p", "muted", "The optimizer uses only facts in your resume. It measures coverage of requirements it extracts from the job description and aims for 90%; it cannot guarantee a score when the source resume does not support the requirements."), jdLabel, resumeLabel);
+  const meta = el("div", "grid"); meta.append(title, company); card.append(meta, run, status, output); v.append(card);
+  run.onclick = async () => {
+    const chosen = file.files[0];
+    if (chosen && chosen.size > 5000000) { status.textContent = "The resume file must be 5 MB or smaller."; return; }
+    run.disabled = true; status.textContent = "Reading the inputs and tailoring the resume…"; output.replaceChildren();
+    try {
+      const payload = { job_description: jd.value, job_url: jdUrl.value, resume_text: resume.value, resume_url: resumeUrl.value, title: title.value, company: company.value };
+      if (chosen) { const bytes = new Uint8Array(await chosen.arrayBuffer()); let binary = ""; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); payload.resume_filename = chosen.name; payload.resume_content = btoa(binary); }
+      const result = await api("/api/resume-optimize", payload), panel = el("div", "card"), score = el("div", "company", `${result.match_percent}% measured JD requirement coverage`), details = el("details"), summary = el("summary", "", "Review generated resume text"), pre = el("pre", "", result.resume_text);
+      panel.append(score, el("p", "muted", `Source resume coverage: ${result.baseline_percent}%. Maximum estimated from supplied evidence: ${result.achievable_percent}%.`));
+      if (result.match_percent < 90) panel.append(el("p", "muted", "The 90% target was not reached because some requirements were not supported by the supplied resume. No unsupported experience was added."));
+      const missing = result.missing_requirements || [], unsupported = result.unsupported_requirements || [];
+      if (missing.length) panel.append(el("p", "muted", "Requirements still missing: " + missing.join(" · ")));
+      if (unsupported.length) panel.append(el("p", "muted", "Requirements without source evidence (left out): " + unsupported.join(" · ")));
+      details.append(summary, pre); panel.append(details);
+      const download = el("button", "primary", "Download tailored PDF"); download.onclick = () => { const raw = atob(result.pdf_base64), bytes = Uint8Array.from(raw, c => c.charCodeAt(0)), blob = new Blob([bytes], { type: "application/pdf" }), href = URL.createObjectURL(blob), a = document.createElement("a"); a.href = href; a.download = result.filename || "tailored-resume.pdf"; a.click(); setTimeout(() => URL.revokeObjectURL(href), 1000); };
+      panel.insertBefore(download, details); output.append(panel); status.textContent = "Resume generated and checked.";
+    } catch (e) { status.textContent = e.message; }
+    finally { run.disabled = false; }
+  };
+}
+
 const ASK_STATUS = ["asked", "accepted", "referred", "no reply", "declined"];
 const sameCompany = (a, b) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
 function render() {
@@ -368,7 +457,7 @@ function render() {
   if (!d) { view().append(el("p", "muted", "Loading…")); return; }
   const s = d.status || d || {};
   document.getElementById("date").textContent = `Company websites last checked ${when(s.roles_checked_at)}`;
-  ({ Roles: renderRoles, "Application activity": renderApplicationActivity, Companies: renderCompanies, Settings: renderSettings }[state.tab] || renderRoles)(d);
+  ({ Roles: renderRoles, Tracker: renderTracker, "Application activity": renderApplicationActivity, Companies: renderCompanies, "Resume Optimizer": renderResumeOptimizer, Settings: renderSettings }[state.tab] || renderRoles)(d);
 }
 async function load() { state.data = await api("/api/status"); say(""); render(); }
 
