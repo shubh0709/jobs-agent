@@ -63,6 +63,11 @@ def extract_requirements(model, role, description):
     record_diagnostic(role["id"], "requirements_filtered", returned=len(reply.items),
                       rejected_quote=rejected_quote, rejected_terms=rejected_terms,
                       accepted=len(requirements))
+    if not requirements:
+        raise ValueError(
+            "Could not validate any job requirements against the description; "
+            "resume tailoring cannot be scored reliably."
+        )
     return requirements
 
 

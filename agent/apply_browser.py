@@ -393,6 +393,10 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
         emit("apply", "No verified answer bank; resume tailoring will use the reference resume and JD")
     career_evidence = "\n".join(answer for answer in answers.values())
     reference_resume = store.get("profile", "resume") or {}
+    source_links = {
+        "resume": settings.get("resume_url", "") or reference_resume.get("source_url", ""),
+        "answer_bank": answer_url,
+    }
     if len(reference_resume.get("text", "").strip()) < 300:
         raise RuntimeError("Save a readable resume in Settings before using the Chrome queue.")
     if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 10:
@@ -453,6 +457,7 @@ def prepare_selected(env, store, ids: list[str], emit, *, auto_submit: bool = Fa
                     version = build_resume_for_role(
                         store, role, reference_resume, description=description,
                         evidence_text=career_evidence, regenerate=regenerate_resumes,
+                        source_links=source_links,
                         activity=(lambda message: activity(role_id, message)) if activity else None,
                     )
                     version_id = version["id"]

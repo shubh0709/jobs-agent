@@ -13,13 +13,13 @@ from agent.resume_diagnostics import record as record_diagnostic
 from agent.resume_requirements import classify_requirements, extract_pdf_text, extract_requirements
 from agent.resume_files import latex_to_text
 
-ALGORITHM_VERSION = "plain-resume-v2"
+ALGORITHM_VERSION = "plain-resume-v3"
 
 
 def build_resume_for_role(store, role, reference_resume, *, model=None,
                           description=None, requirements=None,
                           activity=None, evidence_text="", pdf_text=extract_pdf_text,
-                          regenerate=False):
+                          regenerate=False, source_links=None):
     """Tailor extracted resume text, render a searchable PDF, and store its version."""
     def report(message):
         record_diagnostic(role["id"], "activity", message=message)
@@ -68,8 +68,10 @@ def build_resume_for_role(store, role, reference_resume, *, model=None,
                       addable=[item["requirement"] for item in evidence_report["supported_missing"]],
                       unsupported=evidence_report["unsupported"])
 
+    source_links = source_links or {}
     fingerprint = hashlib.sha256((ALGORITHM_VERSION + "\0" + source_text + "\0" + description +
-                                  "\0" + evidence_text).encode()).hexdigest()[:16]
+                                  "\0" + evidence_text + "\0" +
+                                  json.dumps(source_links, sort_keys=True)).encode()).hexdigest()[:16]
     version_id = f"{role['id']}:{fingerprint}"
     existing = store.get("resume_version", version_id)
     same_draft = bool(existing and existing.get("requirements") == requirements
@@ -85,7 +87,8 @@ def build_resume_for_role(store, role, reference_resume, *, model=None,
     report("Tailoring the resume text for this role")
     try:
         tailored = _tailor_plain_pdf(description, source_text, evidence_text, role, model,
-                                     pdf_text=pdf_text, requirements=requirements, activity=report)
+                                     pdf_text=pdf_text, requirements=requirements, activity=report,
+                                     source_links=source_links)
     except Exception as error:
         record_diagnostic(role["id"], "plain_tailoring_failed", error_type=type(error).__name__)
         raise
@@ -94,6 +97,7 @@ def build_resume_for_role(store, role, reference_resume, *, model=None,
     pdf_sha256 = hashlib.sha256(pdf).hexdigest()
     record = {"role_id": role["id"], "company": role["company"], "title": role["title"],
               "reference_sha256": hashlib.sha256(source_text.encode()).hexdigest(),
+              "source_links": source_links or {},
               "filename": "resume.pdf", "format": "pdf", "status": "ready",
               "created_at": datetime.now(UTC).isoformat(),
               "pdf_base64": base64.b64encode(pdf).decode("ascii"),

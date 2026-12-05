@@ -28,6 +28,9 @@ local = ["playwright>=1.65.2"]
 [tool.setuptools.packages.find]
 include = ["agent*"]
 
+[tool.setuptools.package-data]
+agent = ["prompts/*.md"]
+
 [dependency-groups]
 dev = [
     "moto[dynamodb,ssm]>=5.2.5",
